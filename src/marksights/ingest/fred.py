@@ -1,0 +1,91 @@
+"""FRED / ALFRED ingestion: rates and macro series, with every vintage kept.
+
+YOURS TO WRITE. The signatures and docstrings are the contract; tests/test_fred.py
+checks it. Run `pytest tests/test_fred.py -v` and make the tests go green,
+roughly in this order: parse_observations -> as_of -> fetch_observations -> save_observations.
+
+API docs: https://fred.stlouisfed.org/docs/api/fred/series_observations.html
+Real-time periods (vintages): https://fred.stlouisfed.org/docs/api/fred/realtime_period.html
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+
+import httpx
+import pandas as pd
+
+BASE_URL = "https://api.stlouisfed.org/fred/series/observations"
+
+# Series for phase 1. Feel free to add to it.
+SERIES: dict[str, str] = {
+    "DFF": "Effective federal funds rate (daily)",
+    "SOFR": "Secured overnight financing rate (daily)",
+    "DGS3MO": "3-month Treasury yield (daily)",
+    "DGS2": "2-year Treasury yield (daily)",
+    "DGS10": "10-year Treasury yield (daily)",
+    "T10Y2Y": "10Y minus 2Y spread (daily)",
+    "T10Y3M": "10Y minus 3M spread (daily)",
+    "DFII10": "10-year real yield, TIPS (daily)",
+    "MORTGAGE30US": "30-year fixed mortgage rate (weekly)",
+    "BAMLH0A0HYM2": "High-yield credit spread (daily)",
+    "VIXCLS": "VIX (daily)",
+    "CPIAUCSL": "CPI, all items (monthly, revised)",
+    "UNRATE": "Unemployment rate (monthly, revised)",
+    "GDP": "Nominal GDP (quarterly, heavily revised)",
+}
+
+COLUMNS = ["series_id", "obs_date", "value", "available_at"]
+
+
+def fetch_observations(
+    series_id: str,
+    api_key: str,
+    client: httpx.Client,
+    all_vintages: bool = True,
+) -> dict:
+    """Call FRED's series/observations endpoint and return the JSON payload.
+
+    - Always ask for file_type=json.
+    - With all_vintages=True, request the full real-time range
+      (realtime_start=1776-07-04, realtime_end=9999-12-31) so revised series
+      come back with one row per vintage.
+    - Raise on a non-2xx response (httpx has a one-liner for this).
+
+    Stretch: FRED allows 120 requests a minute. Where should rate limiting live,
+    here or in a shared client?
+    """
+    raise NotImplementedError
+
+
+def parse_observations(payload: dict, series_id: str) -> pd.DataFrame:
+    """Turn a FRED payload into a tidy DataFrame with exactly COLUMNS.
+
+    - obs_date: the observation's "date", as datetime.date
+    - value: float, or NaN where FRED sends "." (missing)
+    - available_at: the observation's "realtime_start", as datetime.date
+    - sorted by obs_date, then available_at; index reset
+    """
+    raise NotImplementedError
+
+
+def as_of(df: pd.DataFrame, when: dt.date) -> pd.DataFrame:
+    """Point-in-time view: what we would have known on `when`.
+
+    For each (series_id, obs_date), keep only the latest vintage whose
+    available_at <= when. Observations not yet published on `when` must not
+    appear at all. Returns the same columns, sorted by series_id, obs_date.
+
+    This is the function that stops look-ahead. Get it right and test it hard.
+    """
+    raise NotImplementedError
+
+
+def save_observations(df: pd.DataFrame, conn) -> int:
+    """Insert rows into market.macro_observations; return how many were new.
+
+    Re-running ingestion must be safe: a row that is already there should be
+    skipped, not duplicated and not overwritten. (Hint: ON CONFLICT.)
+    `conn` is a psycopg connection.
+    """
+    raise NotImplementedError

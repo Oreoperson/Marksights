@@ -1,0 +1,18 @@
+services:
+  db:
+    image: timescale/timescaledb:latest-pg17
+    container_name: marksights-db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-marksights}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-marksights}
+      POSTGRES_DB: ${POSTGRES_DB:-marksights}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Runs once, on first start with an empty volume.
+      # After editing schema.sql: docker compose down -v && docker compose up -d
+      - ./src/marksights/db/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+
+volumes:
+  pgdata:
