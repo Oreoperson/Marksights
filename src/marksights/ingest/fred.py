@@ -112,4 +112,25 @@ def save_observations(df: pd.DataFrame, conn) -> int:
     skipped, not duplicated and not overwritten. (Hint: ON CONFLICT.)
     `conn` is a psycopg connection.
     """
-    raise NotImplementedError
+    if df.empty:
+        return 0
+
+    rows = []
+    for series_id, obs_date, value, available_at in df[COLUMNS].itertuples(index = False):
+        if pd.isna(value):
+            value = None
+        rows.append((series_id, obs_date, value, available_at))
+
+    sql = """
+        INSERT INTO market.macro_observations (series_id, obs_date, value, available_at)
+        VALUES (%s, %s, %s, %s)
+        ON CONFLICT (series_id, obs_date, available_at) DO NOTHING
+    """
+
+    with conn.cursor() as cur:
+        cur.executemany(sql, rows)
+        inserted = cur.rowcount
+    conn.commit()
+    return inserted
+
+
