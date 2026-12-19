@@ -66,7 +66,17 @@ def parse_observations(payload: dict, series_id: str) -> pd.DataFrame:
     - available_at: the observation's "realtime_start", as datetime.date
     - sorted by obs_date, then available_at; index reset
     """
-    raise NotImplementedError
+    raw = pd.DataFrame(payload["observations"])
+    df = pd.DataFrame()
+    df["obs_date"] = pd.to_datetime(raw["date"]).dt.date
+    df["value"] = pd.to_numeric(raw["value"], errors="coerce")
+    df["available_at"] = pd.to_datetime(raw["realtime_start"]).dt.date
+    df["series_id"] = series_id
+    df = df[COLUMNS]
+    df = df.sort_values(["obs_date", "available_at"]).reset_index(drop=True)
+    return df
+
+
 
 
 def as_of(df: pd.DataFrame, when: dt.date) -> pd.DataFrame:
