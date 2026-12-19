@@ -83,3 +83,9 @@ def test_as_of_one_row_per_observation():
     view = fred.as_of(parsed(), D(2021, 1, 1))
     assert len(view) == 3
     assert not view.duplicated(["series_id", "obs_date"]).any()
+
+
+def test_parse_empty_payload_returns_empty_table():
+    df = fred.parse_observations({"observations": []}, "GDP")
+    assert df.empty
+    assert list(df.columns) == fred.COLUMNS

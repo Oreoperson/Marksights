@@ -55,8 +55,13 @@ def fetch_observations(
     Stretch: FRED allows 120 requests a minute. Where should rate limiting live,
     here or in a shared client?
     """
-    raise NotImplementedError
-
+    params = {"series_id": series_id, "api_key": api_key, "file_type": "json"}
+    if all_vintages == True:
+            params["realtime_start"] = "1776-07-04"
+            params["realtime_end"] = "9999-12-31"
+    response = client.get(BASE_URL, params=params)
+    response.raise_for_status()
+    return response.json()
 
 def parse_observations(payload: dict, series_id: str) -> pd.DataFrame:
     """Turn a FRED payload into a tidy DataFrame with exactly COLUMNS.
@@ -67,6 +72,8 @@ def parse_observations(payload: dict, series_id: str) -> pd.DataFrame:
     - sorted by obs_date, then available_at; index reset
     """
     raw = pd.DataFrame(payload["observations"])
+    if raw.empty:
+        return pd.DataFrame(columns=COLUMNS)
     df = pd.DataFrame()
     df["obs_date"] = pd.to_datetime(raw["date"]).dt.date
     df["value"] = pd.to_numeric(raw["value"], errors="coerce")
