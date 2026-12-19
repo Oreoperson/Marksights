@@ -81,6 +81,9 @@ def parse_observations(payload: dict, series_id: str) -> pd.DataFrame:
 
 def as_of(df: pd.DataFrame, when: dt.date) -> pd.DataFrame:
     """Point-in-time view: what we would have known on `when`.
+    revision of the FRED data would make our backtesting look
+    better than it actually is therefore we must ensure we use the data
+    that was present at that current moment
 
     For each (series_id, obs_date), keep only the latest vintage whose
     available_at <= when. Observations not yet published on `when` must not
@@ -88,7 +91,11 @@ def as_of(df: pd.DataFrame, when: dt.date) -> pd.DataFrame:
 
     This is the function that stops look-ahead. Get it right and test it hard.
     """
-    raise NotImplementedError
+    known = df[df["available_at"] <= when]
+    known = known.sort_values("available_at")
+    latest = known.groupby(["series_id", "obs_date"]).tail(1)
+    latest = latest.sort_values([ "series_id", "obs_date"]).reset_index(drop=True)
+    return latest
 
 
 def save_observations(df: pd.DataFrame, conn) -> int:
