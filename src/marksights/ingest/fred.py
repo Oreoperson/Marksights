@@ -35,6 +35,9 @@ SERIES: dict[str, str] = {
     "GDP": "Nominal GDP (quarterly, heavily revised)",
 }
 
+# Series that get revised after first release. Only these need full vintage history.
+REVISED_SERIES = {"GDP", "CPIAUCSL", "UNRATE"}
+
 COLUMNS = ["series_id", "obs_date", "value", "available_at"]
 
 
