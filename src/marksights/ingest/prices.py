@@ -1,17 +1,11 @@
-"""Daily prices from Yahoo Finance via yfinance (personal, non-commercial use).
-
-YOURS TO WRITE, like fred.py. tests/test_prices.py is the contract:
-    pytest tests/test_prices.py -v
-Suggested order: parse_history -> fetch_history -> save_prices.
-
-yfinance docs: https://ranaroussi.github.io/yfinance/
-"""
+"""Daily prices from Yahoo Finance via yfinance (personal, non-commercial use)."""
 
 from __future__ import annotations
 
 import datetime as dt
 
 import pandas as pd
+import yfinance as yf
 
 SOURCE = "yfinance"
 
@@ -24,44 +18,60 @@ PRICE_COLUMNS = [
     "adj_close", "volume", "source", "available_at",
 ]
 
-# Start small. The S&P 500 list comes later.
-# SPY is the market; the XL* funds are sector ETFs, which the model's label
-# (return relative to the sector) needs.
+# SPY is the market; the XL* funds are sector ETFs, which the model's label needs.
 STARTER_TICKERS = ["SPY", "AAPL", "MSFT", "JPM", "XOM", "XLK", "XLF", "XLE"]
 
 
 def fetch_history(ticker: str, start: dt.date, end: dt.date) -> pd.DataFrame:
-    """Download daily bars for one ticker and return yfinance's DataFrame as-is.
-
-    Use yf.Ticker(ticker).history(...) with start, end and auto_adjust=False,
-    so you get both "Close" (what traded) and "Adj Close" (split and dividend
-    adjusted). Not tested here because it needs the internet.
-    """
-    raise NotImplementedError
+    """Download daily bars for one ticker, with both Close and Adj Close."""
+    return yf.Ticker(ticker).history(start=start, end=end, auto_adjust=False)
 
 
 def parse_history(raw: pd.DataFrame, ticker: str) -> pd.DataFrame:
-    """Turn yfinance's DataFrame into exactly PRICE_COLUMNS.
+    """Turn yfinance's DataFrame into exactly PRICE_COLUMNS, stamped with available_at."""
+    if raw.empty:
+        return pd.DataFrame(columns=PRICE_COLUMNS)
 
-    yfinance gives: a DatetimeIndex (the trading days) and columns
-    Open, High, Low, Close, Adj Close, Volume (plus extras you can ignore).
+    raw = raw.dropna(subset=["Close"])
 
-    - trade_date: the index, as datetime.date
-    - open/high/low/close/adj_close: from the matching columns
-    - volume: whole numbers (int)
-    - ticker and source: the same on every row
-    - available_at: 16:00 New York time on trade_date (tz-aware)
-    - drop rows where close is missing
-    - sorted by trade_date; index reset
-    - empty input -> empty DataFrame with PRICE_COLUMNS
-    """
-    raise NotImplementedError
+    df = pd.DataFrame()
+    df["trade_date"] = raw.index.date
+    df["open"] = raw["Open"].values
+    df["high"] = raw["High"].values
+    df["low"] = raw["Low"].values
+    df["close"] = raw["Close"].values
+    df["adj_close"] = raw["Adj Close"].values
+    df["volume"] = raw["Volume"].astype("int64").values
+    df["ticker"] = ticker
+    df["source"] = SOURCE
+    df["available_at"] = [
+        pd.Timestamp(dt.datetime.combine(d, MARKET_CLOSE), tz=MARKET_TZ)
+        for d in df["trade_date"]
+    ]
+
+    df = df[PRICE_COLUMNS]
+    df = df.sort_values("trade_date").reset_index(drop=True)
+    return df
 
 
 def save_prices(df: pd.DataFrame, conn) -> int:
-    """Insert into market.prices_daily; return how many rows were new.
+    """Insert into market.prices_daily; skip rows already stored; return how many were new."""
+    if df.empty:
+        return 0
 
-    Same idea as fred.save_observations: ON CONFLICT on the primary key
-    (ticker, trade_date, source) DO NOTHING, and NaN -> None.
+    rows = []
+    for row in df[PRICE_COLUMNS].itertuples(index=False):
+        rows.append(tuple(None if pd.isna(v) else v for v in row))
+
+    sql = """
+        INSERT INTO market.prices_daily
+            (ticker, trade_date, open, high, low, close, adj_close, volume, source, available_at)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT (ticker, trade_date, source) DO NOTHING
     """
-    raise NotImplementedError
+
+    with conn.cursor() as cur:
+        cur.executemany(sql, rows)
+        inserted = cur.rowcount
+    conn.commit()
+    return inserted
