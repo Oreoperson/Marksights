@@ -15,53 +15,85 @@ from __future__ import annotations
 
 import datetime as dt
 import io
+import re
 
 import httpx
 import pandas as pd
 
-WIKI_URL = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
+MEMBERS_URL = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
+CHANGES_URL = "https://en.wikipedia.org/wiki/Historical_components_of_the_S%26P_500"
 
 # Wikipedia asks automated clients to identify themselves.
 USER_AGENT = "Marksights/0.1 (personal research project)"
 
 
+def _find_table(html: str, needed: set[str], page: str) -> pd.DataFrame:
+    """The first table on the page that has all the needed columns.
+
+    Tables are found by heading, not position, so an extra table on the page
+    does no harm and a real change gives a clear error.
+    """
+    seen = []
+    for table in pd.read_html(io.StringIO(html)):
+        # Two header rows, e.g. ("Added", "Ticker"), are flattened to "Added Ticker".
+        table.columns = [
+            " ".join(dict.fromkeys(str(part) for part in col)) if isinstance(col, tuple) else col
+            for col in table.columns
+        ]
+        if needed <= set(table.columns):
+            return table
+        seen.append(list(table.columns))
+    raise ValueError(f"No table with columns {sorted(needed)} on {page}. Found: {seen}")
+
+
+def _clean(column: pd.Series) -> list[str | None]:
+    """Text cells without footnote marks like [5], and None where the cell is blank."""
+    cells = [None if pd.isna(v) else re.sub(r"\[.*?\]", "", str(v)).strip() for v in column]
+    return [cell or None for cell in cells]
+
+
 def fetch_wikipedia_tables(client: httpx.Client) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Download the S&P 500 page and return (current, changes).
+    """Download both S&P 500 pages and return (current, changes).
 
     current: columns ticker, name, sector, cik   (one row per member today)
     changes: columns effective_date (datetime.date), added, removed, removed_name
              (None when that side is blank)
     """
-    response = client.get(WIKI_URL, headers={"User-Agent": USER_AGENT}, follow_redirects=True)
-    response.raise_for_status()
-    tables = pd.read_html(io.StringIO(response.text))
+    html = {}
+    for url in (MEMBERS_URL, CHANGES_URL):
+        response = client.get(url, headers={"User-Agent": USER_AGENT}, follow_redirects=True)
+        response.raise_for_status()
+        html[url] = response.text
 
-    cur = tables[0]
+    needed = {"Symbol", "Security", "GICS Sector", "CIK"}
+    cur = _find_table(html[MEMBERS_URL], needed, MEMBERS_URL)
     current = pd.DataFrame(
         {
-            "ticker": cur["Symbol"],
-            "name": cur["Security"],
-            "sector": cur["GICS Sector"],
+            "ticker": _clean(cur["Symbol"]),
+            "name": _clean(cur["Security"]),
+            "sector": _clean(cur["GICS Sector"]),
             "cik": cur["CIK"],
         }
     )
 
-    ch = tables[1]
-    # The changes table has two header rows, e.g. ("Added", "Ticker").
-    # Flatten them to "Added Ticker", "Effective Date", and so on.
-    ch.columns = [
-        " ".join(dict.fromkeys(col)) if isinstance(col, tuple) else col for col in ch.columns
-    ]
+    needed = {"Effective Date", "Added Ticker", "Removed Ticker", "Removed Security"}
+    ch = _find_table(html[CHANGES_URL], needed, CHANGES_URL)
+    dates = pd.to_datetime(
+        pd.Series(_clean(ch["Effective Date"])), format="%B %d, %Y", errors="coerce"
+    )
     changes = pd.DataFrame(
         {
-            "effective_date": pd.to_datetime(ch["Effective Date"], format="mixed").dt.date,
-            "added": ch["Added Ticker"],
-            "removed": ch["Removed Ticker"],
-            "removed_name": ch["Removed Security"],
-        }
+            "effective_date": dates.dt.date,
+            "added": _clean(ch["Added Ticker"]),
+            "removed": _clean(ch["Removed Ticker"]),
+            "removed_name": _clean(ch["Removed Security"]),
+        },
+        dtype=object,
     )
-    changes = changes.astype(object).where(changes.notna(), None)
-    return current, changes
+    unreadable = dates.isna()
+    if unreadable.any():
+        print(f"Skipped {unreadable.sum()} index changes with an unreadable date")
+    return current, changes[~unreadable].reset_index(drop=True)
 
 
 def normalize_ticker(ticker: str) -> str:
