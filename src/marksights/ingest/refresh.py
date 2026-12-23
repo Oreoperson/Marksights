@@ -3,6 +3,7 @@
     python -m marksights.ingest.refresh                       everything
     python -m marksights.ingest.refresh --limit 5             quick trial: 5 companies
     python -m marksights.ingest.refresh --only prices edgar   just these steps
+    python -m marksights.ingest.refresh --news-days 30        load the last 30 days of news again
     python -m marksights.ingest.refresh --status              what is stored, download nothing
 """
 
@@ -37,7 +38,7 @@ def redact(message: str) -> str:
     return re.sub(r"((?:api_key|token)=)[^&\s']+", r"\1***", message)
 
 
-def run_step(name: str, conn, limit: int | None) -> None:
+def run_step(name: str, conn, limit: int | None, news_days: int | None = None) -> None:
     if name == "fred":
         load_fred.refresh(conn)
     elif name == "universe":
@@ -47,7 +48,7 @@ def run_step(name: str, conn, limit: int | None) -> None:
     elif name == "edgar":
         edgar.refresh(conn, limit)
     elif name == "news":
-        news.refresh(conn, limit)
+        news.refresh(conn, limit, news_days)
 
 
 def print_status(conn) -> None:
@@ -63,6 +64,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Update the Marksights data store.")
     parser.add_argument("--only", nargs="+", choices=STEPS, help="run just these steps")
     parser.add_argument("--limit", type=int, help="only the first N companies, for a quick trial")
+    parser.add_argument("--news-days", type=int, help="load this many past days of news (max 365)")
     parser.add_argument("--status", action="store_true", help="show what is stored and stop")
     args = parser.parse_args()
 
@@ -74,7 +76,7 @@ def main() -> int:
                 print(f"\n=== {name} ===")
                 started = time.monotonic()
                 try:
-                    run_step(name, conn, args.limit)
+                    run_step(name, conn, args.limit, args.news_days)
                 except psycopg.OperationalError:
                     raise
                 except Exception as error:  # noqa: BLE001 - a broken source must not block the others

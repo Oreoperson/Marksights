@@ -56,3 +56,19 @@ def test_parse_drops_views_found_in_the_summary():
     df = news.parse_news(stories, "AAPL")
     assert list(df["news_id"]) == [1]
     assert df.loc[0, "available_at"] == dt.datetime(2023, 11, 14, 22, 13, 20, tzinfo=dt.UTC)
+
+
+def test_busy_company_is_fetched_in_smaller_periods():
+    """A fake Finnhub with 100 stories a day that never returns more than 250."""
+
+    class FakeFinnhub:
+        def get_json(self, url, params):
+            first = dt.date.fromisoformat(params["from"])
+            last = dt.date.fromisoformat(params["to"])
+            days = [first + dt.timedelta(days=n) for n in range((last - first).days + 1)]
+            stories = [{"id": day.toordinal() * 1000 + n} for day in days for n in range(100)]
+            return stories[-250:]
+
+    stories = news.fetch_news("AAPL", dt.date(2026, 11, 1), dt.date(2026, 11, 30), FakeFinnhub())
+    assert len(stories) == 3000
+    assert len({story["id"] for story in stories}) == 3000

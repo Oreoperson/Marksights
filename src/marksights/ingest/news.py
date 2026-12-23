@@ -22,6 +22,10 @@ SOURCE = "finnhub"
 FIRST_LOAD = dt.timedelta(days=30)
 OVERLAP = dt.timedelta(days=2)
 
+# In our first live run no answer had more than 250 stories, and busy companies sat
+# right at that number, so a nearly full answer is treated as cut off.
+NEARLY_FULL = 200
+
 NEWS_COLUMNS = [
     "ticker", "news_id", "headline", "summary", "publisher", "url", "source", "available_at",
 ]
@@ -50,6 +54,27 @@ ANALYST_VIEW = re.compile(
 
 def mentions_analyst_view(text: str) -> bool:
     return ANALYST_VIEW.search(text) is not None
+
+
+def fetch_news(ticker: str, first: dt.date, last: dt.date, http: JsonClient) -> list[dict]:
+    """Every story from `first` to `last`, both included.
+
+    If an answer looks cut off, ask again for each half of the period, down to
+    single days. A story returned twice is kept once.
+    """
+    params = {
+        "symbol": ticker.replace("-", "."),  # Finnhub writes BRK.B
+        "from": first.isoformat(),
+        "to": last.isoformat(),
+    }
+    stories = http.get_json(URL, params)
+    if len(stories) < NEARLY_FULL or first >= last:
+        return stories
+    middle = first + (last - first) // 2
+    halves = fetch_news(ticker, first, middle, http) + fetch_news(
+        ticker, middle + dt.timedelta(days=1), last, http
+    )
+    return list({story["id"]: story for story in stories + halves}.values())
 
 
 def parse_news(payload: list[dict], ticker: str) -> pd.DataFrame:
@@ -93,7 +118,8 @@ def save_news(df: pd.DataFrame, conn) -> int:
     return inserted
 
 
-def refresh(conn, limit: int | None = None) -> None:
+def refresh(conn, limit: int | None = None, days: int | None = None) -> None:
+    """Fetch what is new for each member, or the last `days` days again if given."""
     key = get_settings().finnhub_api_key
     if not key:
         print("Skipped: no FINNHUB_API_KEY in .env")
@@ -110,14 +136,14 @@ def refresh(conn, limit: int | None = None) -> None:
     with httpx.Client(timeout=30, headers={"X-Finnhub-Token": key}) as client:
         http = JsonClient(client, per_second=0.9)
         for number, ticker in enumerate(tickers, start=1):
-            since = latest[ticker] - OVERLAP if ticker in latest else today - FIRST_LOAD
-            params = {
-                "symbol": ticker.replace("-", "."),  # Finnhub writes BRK.B
-                "from": since.isoformat(),
-                "to": today.isoformat(),
-            }
+            if days is not None:
+                since = today - dt.timedelta(days=days)
+            elif ticker in latest:
+                since = latest[ticker] - OVERLAP
+            else:
+                since = today - FIRST_LOAD
             try:
-                payload = http.get_json(URL, params)
+                payload = fetch_news(ticker, since, today, http)
                 kept = parse_news(payload, ticker)
                 new = save_news(kept, conn)
                 result = f"{len(payload)} stories, {len(kept)} without analyst views, {new} new"
