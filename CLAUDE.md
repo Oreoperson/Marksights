@@ -30,7 +30,8 @@ an independent model's verdict. See README.md for the plan and architecture.
 ## Layout
 
 - `src/marksights/db/schema.sql`: database schema (`market` and `analyst` schemas)
-- `src/marksights/ingest/`: one module per source (fred, edgar, prices)
+- `src/marksights/ingest/`: one module per source (fred, universe, prices, edgar, news);
+  `refresh.py` runs them all, `http.py` holds rate limits, retries and the cache
 - `tests/`: pytest; tests must not hit the network (use fixtures)
 
 ## Commands
@@ -40,6 +41,8 @@ python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\act
 pip install -e ".[dev]"
 cp .env.example .env            # then fill in keys
 docker compose up -d            # Postgres + TimescaleDB, schema applied on first start
+python -m marksights.ingest.refresh            # update all data (add --limit 5 for a trial)
+python -m marksights.ingest.refresh --status   # what is stored
 pytest -v
 ruff check .
 ```

@@ -1,4 +1,6 @@
--- DRAFT for review. Questions for you are marked "Q:".
+-- Safe to run again and again: it only adds what is missing and never deletes data.
+-- `python -m marksights.ingest.refresh` runs it at the start of every refresh.
+-- Design questions are marked "Q:".
 --
 -- Point-in-time rule: every table in `market` has an `available_at` column,
 -- the moment that value could first have been known. Feature building must
@@ -44,7 +46,7 @@ CREATE TABLE IF NOT EXISTS market.filings (
     cik              BIGINT NOT NULL REFERENCES market.companies (cik),
     form_type        TEXT NOT NULL,            -- 10-K, 10-Q, 8-K ...
     period_of_report DATE,
-    available_at     TIMESTAMPTZ NOT NULL      -- EDGAR acceptance time
+    available_at     TIMESTAMPTZ NOT NULL      -- EDGAR acceptance time, read as New York time
 );
 
 -- XBRL facts from the companyfacts API: one row per reported number.
@@ -59,12 +61,16 @@ CREATE TABLE IF NOT EXISTS market.fundamentals (
     fiscal_period TEXT,                        -- FY, Q1, Q2, Q3
     form          TEXT,
     accession_no  TEXT   NOT NULL,
-    available_at  DATE   NOT NULL,             -- companyfacts 'filed' date
-    PRIMARY KEY (cik, tag, unit, period_end, accession_no)
+    available_at  DATE   NOT NULL              -- the day AFTER companyfacts 'filed'
 );
+-- period_start must be part of the key. A 10-Q reports both the 3-month and the
+-- year-to-date figure for the same period_end, and without it one is lost.
+ALTER TABLE market.fundamentals DROP CONSTRAINT IF EXISTS fundamentals_pkey;
+CREATE UNIQUE INDEX IF NOT EXISTS fundamentals_key ON market.fundamentals
+    (cik, tag, unit, period_start, period_end, accession_no) NULLS NOT DISTINCT;
 -- Q: the same quarter's revenue shows up again in later filings (restated or
 --    as a comparative). Why is that good for point-in-time, and why is
---    accession_no in the primary key?
+--    accession_no in the unique key?
 
 -- ---------------------------------------------------------------------------
 -- Daily prices
@@ -87,6 +93,55 @@ CREATE TABLE IF NOT EXISTS market.prices_daily (
 --    look-ahead? Does it matter for returns-based features?
 SELECT create_hypertable('market.prices_daily', by_range('trade_date', INTERVAL '1 year'),
                          if_not_exists => TRUE);
+
+-- Dividends and splits. Yahoo's close is already split-adjusted, so these are
+-- needed to get back to the price people really saw on a past day.
+CREATE TABLE IF NOT EXISTS market.corporate_actions (
+    ticker        TEXT   NOT NULL,
+    ex_date       DATE   NOT NULL,
+    kind          TEXT   NOT NULL CHECK (kind IN ('dividend', 'split')),
+    value         DOUBLE PRECISION NOT NULL,   -- dollars per share, or split ratio
+    source        TEXT   NOT NULL,
+    available_at  TIMESTAMPTZ NOT NULL,        -- market open on the ex-date
+    PRIMARY KEY (ticker, ex_date, kind, source)
+);
+
+-- ---------------------------------------------------------------------------
+-- S&P 500 membership (Wikipedia). Rebuild any past date with universe.members_as_of.
+-- sp500_members is today's list. Never use it alone for a past date: that is
+-- survivorship bias.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS market.sp500_members (
+    ticker        TEXT   PRIMARY KEY,
+    name          TEXT   NOT NULL,
+    sector        TEXT,
+    cik           BIGINT NOT NULL,
+    available_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS market.sp500_changes (
+    effective_date DATE NOT NULL,
+    added          TEXT,
+    removed        TEXT,
+    removed_name   TEXT,
+    available_at   DATE NOT NULL               -- effective_date
+);
+
+-- ---------------------------------------------------------------------------
+-- Company news (Finnhub). Stories about analyst ratings, targets or estimates
+-- are dropped before saving. See ingest/news.py.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS market.news (
+    ticker        TEXT   NOT NULL,
+    news_id       BIGINT NOT NULL,             -- Finnhub's id
+    headline      TEXT   NOT NULL,
+    summary       TEXT,
+    publisher     TEXT,
+    url           TEXT,
+    source        TEXT   NOT NULL,             -- 'finnhub'
+    available_at  TIMESTAMPTZ NOT NULL,        -- publication time
+    PRIMARY KEY (ticker, news_id, source)
+);
 
 -- ---------------------------------------------------------------------------
 -- Analyst store: placeholder until phase 3 (report parser).
