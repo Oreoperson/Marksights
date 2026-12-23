@@ -4,6 +4,7 @@ import datetime as dt
 
 import httpx
 import pandas as pd
+import pytest
 
 from marksights.ingest import universe
 
@@ -83,24 +84,43 @@ def test_ticker_that_left_and_came_back():
     assert universe.members_as_of(["BACK"], changes, D(2017, 1, 1)) == {"BACK"}
 
 
-PAGE = """
+MEMBERS_PAGE = """
+<table><tr><th>Something</th><th>Else</th></tr><tr><td>1</td><td>2</td></tr></table>
 <table><tr><th>Symbol</th><th>Security</th><th>GICS Sector</th><th>CIK</th></tr>
-<tr><td>BRK.B</td><td>Berkshire Hathaway</td><td>Financials</td><td>0001067983</td></tr></table>
+<tr><td>BRK.B</td><td>Berkshire Hathaway</td><td>Financials</td><td>0001067983</td></tr></table>"""
+
+# Same headings as the live page on 2026-12-21, including the trailing Refs column.
+CHANGES_PAGE = """
 <table><thead>
 <tr><th rowspan="2">Effective Date</th><th colspan="2">Added</th>
-<th colspan="2">Removed</th><th rowspan="2">Reason</th></tr>
+<th colspan="2">Removed</th><th rowspan="2">Reason</th><th rowspan="2">Refs</th></tr>
 <tr><th>Ticker</th><th>Security</th><th>Ticker</th><th>Security</th></tr></thead><tbody>
-<tr><td>June 1, 2024</td><td>NEWCO</td><td>New Co</td><td>OLDCO</td><td>Old Co</td><td>x</td></tr>
-<tr><td>May 1, 2019</td><td></td><td></td><td>DEAD</td><td>Dead Inc</td><td>x</td></tr>
+<tr><td>June 1, 2024</td><td>NEWCO[3]</td><td>New Co</td><td>OLDCO</td><td>Old Co</td>
+<td>x</td><td></td></tr>
+<tr><td>May 1, 2019</td><td></td><td></td><td>DEAD</td><td>Dead Inc</td><td>x</td><td></td></tr>
+<tr><td>no date</td><td>AAA</td><td>A</td><td>BBB</td><td>B</td><td>x</td><td></td></tr>
 </tbody></table>"""
 
 
-def test_fetch_reads_both_tables():
-    transport = httpx.MockTransport(lambda request: httpx.Response(200, text=PAGE))
-    with httpx.Client(transport=transport) as client:
-        current, changes = universe.fetch_wikipedia_tables(client)
+def fetch(members_page, changes_page):
+    def handler(request):
+        page = changes_page if "Historical" in request.url.path else members_page
+        return httpx.Response(200, text=page)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        return universe.fetch_wikipedia_tables(client)
+
+
+def test_fetch_reads_both_pages(capsys):
+    current, changes = fetch(MEMBERS_PAGE, CHANGES_PAGE)
     assert list(current["ticker"]) == ["BRK.B"]
     assert int(current.loc[0, "cik"]) == 1067983
     assert list(changes["effective_date"]) == [D(2024, 6, 1), D(2019, 5, 1)]
     assert list(changes["added"]) == ["NEWCO", None]
     assert list(changes["removed_name"]) == ["Old Co", "Dead Inc"]
+    assert "Skipped 1 index changes" in capsys.readouterr().out
+
+
+def test_changed_page_gives_a_clear_error():
+    with pytest.raises(ValueError, match="Effective Date.*Found.*Symbol"):
+        fetch(MEMBERS_PAGE, MEMBERS_PAGE)
