@@ -1,7 +1,8 @@
-"""Contract tests for marksights.ingest.universe. These fail until you implement it."""
+"""Tests for marksights.ingest.universe."""
 
 import datetime as dt
 
+import httpx
 import pandas as pd
 
 from marksights.ingest import universe
@@ -67,3 +68,39 @@ def test_all_tickers_since_includes_companies_that_left():
 def test_all_tickers_since_excludes_companies_gone_before_start():
     tickers = universe.all_tickers_since(CURRENT, CHANGES, D(2019, 6, 1))
     assert "DEAD" not in tickers
+
+
+def test_ticker_that_left_and_came_back():
+    # BACK left in 2018 and rejoined in 2022, so it was out in 2020 and in before 2018.
+    changes = pd.DataFrame(
+        {
+            "effective_date": [D(2018, 1, 1), D(2022, 1, 1)],  # oldest first on purpose
+            "added": [None, "BACK"],
+            "removed": ["BACK", None],
+        }
+    )
+    assert universe.members_as_of(["BACK"], changes, D(2020, 1, 1)) == set()
+    assert universe.members_as_of(["BACK"], changes, D(2017, 1, 1)) == {"BACK"}
+
+
+PAGE = """
+<table><tr><th>Symbol</th><th>Security</th><th>GICS Sector</th><th>CIK</th></tr>
+<tr><td>BRK.B</td><td>Berkshire Hathaway</td><td>Financials</td><td>0001067983</td></tr></table>
+<table><thead>
+<tr><th rowspan="2">Effective Date</th><th colspan="2">Added</th>
+<th colspan="2">Removed</th><th rowspan="2">Reason</th></tr>
+<tr><th>Ticker</th><th>Security</th><th>Ticker</th><th>Security</th></tr></thead><tbody>
+<tr><td>June 1, 2024</td><td>NEWCO</td><td>New Co</td><td>OLDCO</td><td>Old Co</td><td>x</td></tr>
+<tr><td>May 1, 2019</td><td></td><td></td><td>DEAD</td><td>Dead Inc</td><td>x</td></tr>
+</tbody></table>"""
+
+
+def test_fetch_reads_both_tables():
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, text=PAGE))
+    with httpx.Client(transport=transport) as client:
+        current, changes = universe.fetch_wikipedia_tables(client)
+    assert list(current["ticker"]) == ["BRK.B"]
+    assert int(current.loc[0, "cik"]) == 1067983
+    assert list(changes["effective_date"]) == [D(2024, 6, 1), D(2019, 5, 1)]
+    assert list(changes["added"]) == ["NEWCO", None]
+    assert list(changes["removed_name"]) == ["Old Co", "Dead Inc"]

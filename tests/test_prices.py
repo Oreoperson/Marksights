@@ -1,4 +1,4 @@
-"""Contract tests for marksights.ingest.prices. These fail until you implement it."""
+"""Tests for marksights.ingest.prices."""
 
 import datetime as dt
 import math
@@ -80,3 +80,32 @@ def test_empty_input_returns_empty_table():
     df = prices.parse_history(RAW.iloc[0:0], "AAPL")
     assert df.empty
     assert list(df.columns) == prices.PRICE_COLUMNS
+
+
+def test_todays_unfinished_bar_is_dropped():
+    df = parsed()  # last day is Jan 5
+    at_noon = prices.drop_unfinished(df, pd.Timestamp("2024-01-05 12:00", tz=NY))
+    assert D(2024, 1, 5) not in set(at_noon["trade_date"])
+    in_evening = prices.drop_unfinished(df, pd.Timestamp("2024-01-05 18:00", tz=NY))
+    assert D(2024, 1, 5) in set(in_evening["trade_date"])
+
+
+def test_rescale_is_noticed():
+    df = parsed()
+    same = {D(2024, 1, 2): (184.25, 183.35)}
+    after_split = {D(2024, 1, 2): (737.00, 733.40)}
+    after_dividend = {D(2024, 1, 2): (184.25, 183.60)}
+    assert not prices.history_was_rescaled(df, same)
+    assert prices.history_was_rescaled(df, after_split)
+    assert prices.history_was_rescaled(df, after_dividend)
+
+
+def test_actions_keep_only_real_events():
+    raw = RAW.copy()
+    raw["Dividends"] = [0.0, 0.24, 0.0, 0.0]
+    raw["Stock Splits"] = [0.0, 0.0, 0.0, 4.0]
+    actions = prices.parse_actions(raw, "AAPL")
+    assert list(zip(actions["ex_date"], actions["kind"], actions["value"], strict=True)) == [
+        (D(2024, 1, 2), "dividend", 0.24),
+        (D(2024, 1, 5), "split", 4.0),
+    ]
