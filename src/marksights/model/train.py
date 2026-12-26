@@ -6,6 +6,11 @@
 The test copies real life. To predict 2021, the model may only learn from rows
 whose 12-month outcome was already known a month before 2021 began.
 
+The models use company features only. The economy is the same for every company in
+a month, so on its own it can't say who beats their sector, and it may let a model
+memorise what single months looked like. "with economy" stays as a comparison.
+Every version tried is listed in docs/experiments.md.
+
 The final year (HOLDOUT_YEAR) is kept back. Each time you look at a score and
 change the model, you fit it a little to that score, so one year must stay unseen.
 """
@@ -20,68 +25,27 @@ from pathlib import Path
 import joblib
 import numpy as np
 import pandas as pd
-from lightgbm import LGBMClassifier
-from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import log_loss
-from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
 
 from marksights.model import dataset
-from marksights.model.features import FEATURES
+from marksights.model.features import FEATURES, STOCK_FEATURES
+from marksights.model.models import EMBARGO, BaseRates, RawTrees, Simple, Trees
 
 TEST_YEARS = range(2019, 2025)
 HOLDOUT_YEAR = 2025
-EMBARGO = pd.Timedelta(days=30)
 OUTPUT = Path("models")
 
+INPUTS = list(STOCK_FEATURES)
 PROBABILITIES = ["p_sell", "p_hold", "p_buy"]
 
 
-class BaseRates:
-    """The model to beat: the same probabilities for everyone, from past frequencies."""
-
-    def fit(self, X, y):
-        self.rates = np.bincount(y.astype(int), minlength=3) / len(y)
-        return self
-
-    def predict_proba(self, X):
-        return np.tile(self.rates, (len(X), 1))
-
-
-class Simple:
-    """Logistic regression with a ridge penalty. Blanks become 0, the middle rank."""
-
-    def fit(self, X, y):
-        self.typical = X.median().where(lambda m: X.columns.isin(dataset.f.MACRO_FEATURES), 0.0)
-        self.model = make_pipeline(StandardScaler(), LogisticRegression(C=0.01, max_iter=2000))
-        self.model.fit(X.fillna(self.typical).fillna(0.0), y)
-        return self
-
-    def predict_proba(self, X):
-        return self.model.predict_proba(X.fillna(self.typical).fillna(0.0))
-
-
-def boosted_trees() -> LGBMClassifier:
-    """Deliberately cautious settings, chosen before seeing any result.
-
-    There are thousands of rows, but companies move together and the 12-month
-    windows overlap, so there is far less real information than it seems.
-    """
-    return LGBMClassifier(
-        n_estimators=200,
-        learning_rate=0.03,
-        num_leaves=15,
-        min_child_samples=300,
-        subsample=0.7,
-        subsample_freq=1,
-        colsample_bytree=0.5,
-        reg_lambda=10.0,
-        random_state=7,
-        verbose=-1,
-    )
-
-
-MODELS = {"base rates": BaseRates, "simple": Simple, "lightgbm": boosted_trees}
+MODELS = {  # name: (how to make it, which features it sees)
+    "base rates": (BaseRates, INPUTS),
+    "simple": (Simple, INPUTS),
+    "lightgbm": (Trees, INPUTS),
+    "unmixed": (RawTrees, INPUTS),
+    "with economy": (Trees, list(FEATURES)),
+}
 
 
 def training_rows(panel: pd.DataFrame, test_start: pd.Timestamp) -> pd.Series:
@@ -94,7 +58,9 @@ def predict_year(panel: pd.DataFrame, X: pd.DataFrame, year: int, make_model) ->
     train = training_rows(panel, pd.Timestamp(year, 1, 1))
     if not test.any() or panel.loc[train, "label"].nunique() < 3:
         raise ValueError(f"Not enough data to test {year}")
-    model = make_model().fit(X[train], panel.loc[train, "label"])
+    model = make_model().fit(
+        X[train], panel.loc[train, "label"], panel.loc[train, ["date", "label_known"]]
+    )
     columns = ["date", "ticker", "relative_return", "label"]
     out = panel.loc[test, columns].copy()
     out[PROBABILITIES] = model.predict_proba(X[test])
@@ -128,8 +94,8 @@ def score(predictions: pd.DataFrame) -> dict[str, float]:
 def backtest(panel: pd.DataFrame, X: pd.DataFrame, years) -> pd.DataFrame:
     """One row per model and year, plus an "all" row over every year together."""
     rows = []
-    for name, make_model in MODELS.items():
-        parts = {year: predict_year(panel, X, year, make_model) for year in years}
+    for name, (make_model, inputs) in MODELS.items():
+        parts = {year: predict_year(panel, X[inputs], year, make_model) for year in years}
         for year, part in parts.items():
             rows.append({"model": name, "year": str(year), **score(part)})
         rows.append({"model": name, "year": "all", **score(pd.concat(parts.values()))})
@@ -137,26 +103,31 @@ def backtest(panel: pd.DataFrame, X: pd.DataFrame, years) -> pd.DataFrame:
 
 
 def verdict_on(results: pd.DataFrame) -> str:
-    """One honest sentence about whether LightGBM earned its place."""
+    """An honest summary of whether LightGBM earned its place."""
     total = results[results["year"] == "all"].set_index("model")
     yearly = results[(results["model"] == "lightgbm") & (results["year"] != "all")]
     trees, simple, base = (total.loc[m] for m in ("lightgbm", "simple", "base rates"))
     good_years = f"{(yearly['rank_ic'] > 0).sum()} of {len(yearly)} years"
+    # How far the average could be off by luck, judging by how much the years differ.
+    margin = 2 * yearly["rank_ic"].std() / len(yearly) ** 0.5
+    average = yearly["rank_ic"].mean()
+    ranking = f"Its ranking was right in {good_years} ({average:.3f}, give or take {margin:.3f}"
+    ranking += ")." if average > margin else "), which could still be luck."
     if trees["log_loss"] >= base["log_loss"]:
         return (
-            "LightGBM's probabilities are no better than always quoting past averages"
-            f" (its ranking was right in {good_years}). Don't trust its verdicts yet."
+            "LightGBM's probabilities are no better than always quoting past averages,"
+            f" so don't trust its verdicts yet. {ranking}"
         )
     if trees["log_loss"] >= simple["log_loss"]:
-        return "The model beats past averages, but the simple one does at least as well."
-    return f"LightGBM beats both baselines. Its ranking was right in {good_years}."
+        return f"LightGBM beats past averages, but the simple model does as well. {ranking}"
+    return f"LightGBM beats both baselines. {ranking}"
 
 
 def print_results(results: pd.DataFrame) -> None:
-    print(f"\n{'model':<12}{'year':>6}{'log loss':>11}{'rank IC':>10}{'top-bottom':>12}")
+    print(f"\n{'model':<14}{'year':>6}{'log loss':>11}{'rank IC':>10}{'top-bottom':>12}")
     for row in results.itertuples(index=False):
         print(
-            f"{row.model:<12}{row.year:>6}{row.log_loss:>11.4f}"
+            f"{row.model:<14}{row.year:>6}{row.log_loss:>11.4f}"
             f"{row.rank_ic:>10.3f}{row.spread:>12.1%}"
         )
 
@@ -208,8 +179,13 @@ def main() -> int:
 
     # The saved model learns from every known outcome, including the hold-out year.
     labelled = panel["label"].notna()
-    model = boosted_trees().fit(X[labelled], panel.loc[labelled, "label"])
-    joblib.dump({"model": model, "features": list(FEATURES)}, OUTPUT / "model.joblib")
+    model = Trees().fit(
+        X.loc[labelled, INPUTS],
+        panel.loc[labelled, "label"],
+        panel.loc[labelled, ["date", "label_known"]],
+    )
+    print(f"\nIts probabilities are {model.trust:.0%} model and {1 - model.trust:.0%} past averages.")
+    joblib.dump({"model": model, "features": INPUTS}, OUTPUT / "model.joblib")
     record = {"summary": summary, "results": results.to_dict("records")}
     (OUTPUT / "backtest.json").write_text(json.dumps(record, indent=2))
     print(f"Saved the model to {OUTPUT / 'model.joblib'}")
