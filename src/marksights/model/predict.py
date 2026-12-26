@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 
 from marksights.model import dataset
-from marksights.model.features import FEATURES
+from marksights.model.features import FEATURES, MACRO_FEATURES
 from marksights.model.train import INPUTS, OUTPUT
 
 
@@ -31,9 +31,29 @@ def drivers(model, X: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(parts[:, dataset.BUY] - parts[:, dataset.SELL], X.index, X.columns)
 
 
-def describe_rank(rank: float) -> str:
-    """X holds ranks from -0.5 (lowest in the index) to 0.5 (highest)."""
-    return "not reported" if pd.isna(rank) else f"higher than {rank + 0.5:.0%} of the index"
+CLEAR_LEAD = 0.10
+NO_VIEW = "No clear view"
+
+
+def verdict(probabilities) -> str:
+    """The most likely outcome, if it leads the next one by at least 10 points.
+
+    Without this, 36% against 34% would read as a firm "Sell", and the next small
+    change to the model would turn it into a "Buy".
+    """
+    order = np.argsort(probabilities)
+    if probabilities[order[-1]] - probabilities[order[-2]] < CLEAR_LEAD:
+        return NO_VIEW
+    return dataset.LABELS[order[-1]]
+
+
+def describe(name: str, value: float, x: float) -> str:
+    """`x` is what the model saw: for company features, a rank from -0.5 to 0.5."""
+    if pd.isna(x):
+        return "not reported"
+    if name in MACRO_FEATURES:
+        return f"{value:.3g}, the same for every company"
+    return f"higher than {x + 0.5:.0%} of the index"
 
 
 def main() -> int:
@@ -67,12 +87,12 @@ def main() -> int:
             continue
         i = row[0]
         sell, hold, buy = probabilities[i]
-        verdict = dataset.LABELS[int(np.argmax(probabilities[i]))]
-        print(f"\n{ticker}: {verdict}   (Buy {buy:.0%}, Hold {hold:.0%}, Sell {sell:.0%})")
+        print(f"\n{ticker}: {verdict(probabilities[i])}   (Buy {buy:.0%}, Hold {hold:.0%}, Sell {sell:.0%})")
         strongest = pushes.loc[i].sort_values(key=abs, ascending=False).head(6)
         for name, push in strongest.items():
             towards = "Buy " if push > 0 else "Sell"
-            print(f"  {towards} {abs(push):.2f}  {FEATURES[name]} ({describe_rank(X.at[i, name])})")
+            detail = describe(name, panel.at[i, name], X.at[i, name])
+            print(f"  {towards} {abs(push):.2f}  {FEATURES[name]} ({detail})")
     return 0
 
 

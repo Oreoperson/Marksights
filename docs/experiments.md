@@ -11,9 +11,10 @@ likely one looks good by luck, so this list keeps us honest. All scores are for
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | 2026-12-26 | LightGBM, company and economy features | 1.1141 | 1.1010 | 0.045 | 5 of 6 |
 | 1b | 2026-12-26 | Logistic regression, same features | 1.1526 | 1.1010 | -0.052 | 1 of 6 |
-| 2 | | LightGBM, company features only, mixed with past averages ("lightgbm") | to run | | | |
-| 2b | | The same without mixing ("unmixed") | to run | | | |
-| 2c | | The same as 2, plus economy features ("with economy") | to run | | | |
+| 2 | 2026-12-26 | LightGBM, company features only, mixed with past averages | 1.0944 | 1.1010 | -0.017 | 2 of 6 |
+| 2b | 2026-12-26 | The same without mixing | 1.1192 | 1.1010 | -0.017 | 2 of 6 |
+| **2c** | 2026-12-26 | The same as 2, plus economy features (**in use**) | 1.0922 | 1.1010 | 0.039 | 5 of 6 |
+| 2d | 2026-12-26 | Logistic regression, company features only | 1.1072 | 1.1010 | -0.045 | 2 of 6 |
 
 **Why mixing:** version 1 ranked companies slightly better than luck, but its
 probabilities were worse than past averages. That means it was too sure of itself.
@@ -26,3 +27,16 @@ the made-up markets it made almost no difference either way. 2c checks it on rea
 
 **Decided before running:** version 2 stays the main model unless 2c beats it clearly
 on both log loss and rank IC.
+
+**Outcome:** 2c beat it on both, so the economy features are back and the guess was
+wrong. Its rank IC beat version 2's in 5 of 6 years. A likely reason is that the economy
+changes which companies do well, and trees can learn such combinations.
+
+**What the model can and can't do:** its probabilities beat past averages, but its rank
+IC of 0.039 is give or take 0.060, so it has not shown that it can tell winners from
+losers. Its edge seems to come from knowing which companies are likely to move a lot
+either way. Companies that left the index and have no prices may also flatter it.
+
+**Decision:** stop changing the model for now. Trying more versions on the same six
+years would mostly find luck. The verdict says "No clear view" unless one outcome leads
+by 10 points.

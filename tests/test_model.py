@@ -185,7 +185,7 @@ def results():
 def test_model_finds_a_real_pattern(results):
     assert results[0.25].loc[("lightgbm", "all"), "rank_ic"] > 0.3
     assert results[0.25].loc[("simple", "all"), "rank_ic"] > 0.3
-    assert "beats" in train.verdict_on(results[0.25].reset_index())
+    assert "beat" in train.verdict_on(results[0.25].reset_index())
 
 
 def test_model_finds_nothing_in_pure_luck(results):
@@ -232,3 +232,20 @@ def test_mixing_keeps_the_ranking_and_practises_on_the_past(monkeypatch):
     np.testing.assert_allclose(modest.sum(axis=1), 1)
     ranks = [pd.Series(p[:, dataset.BUY] - p[:, dataset.SELL]) for p in (plain, modest)]
     assert ranks[0].corr(ranks[1], method="spearman") > 0.999
+
+
+def test_verdict_needs_a_clear_lead():
+    assert predict.verdict(np.array([0.36, 0.30, 0.34])) == predict.NO_VIEW
+    assert predict.verdict(np.array([0.28, 0.43, 0.29])) == "Hold"
+    assert predict.verdict(np.array([0.20, 0.30, 0.50])) == "Buy"
+
+
+def test_summary_admits_when_the_ranking_could_be_luck():
+    rows = [
+        (model, year, loss, ic)
+        for model, loss in (("base rates", 1.10), ("simple", 1.11), ("lightgbm", 1.09))
+        for year, ic in (("2019", 0.1), ("2020", -0.1), ("all", 0.0))
+    ]
+    results = pd.DataFrame(rows, columns=["model", "year", "log_loss", "rank_ic"])
+    summary = train.verdict_on(results)
+    assert "beat both baselines" in summary and "has not shown" in summary
