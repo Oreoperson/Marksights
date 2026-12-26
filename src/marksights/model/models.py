@@ -99,14 +99,3 @@ class Trees:
     def predict_proba(self, X):
         trees = self.model.predict_proba(X)
         return self.trust * trees + (1 - self.trust) * self.rates.predict_proba(X)
-
-
-class RawTrees:
-    """LightGBM as it comes, for comparison."""
-
-    def fit(self, X, y, when=None):
-        self.model = boosted_trees().fit(X, y)
-        return self
-
-    def predict_proba(self, X):
-        return self.model.predict_proba(X)

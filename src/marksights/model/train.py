@@ -6,10 +6,7 @@
 The test copies real life. To predict 2021, the model may only learn from rows
 whose 12-month outcome was already known a month before 2021 began.
 
-The models use company features only. The economy is the same for every company in
-a month, so on its own it can't say who beats their sector, and it may let a model
-memorise what single months looked like. "with economy" stays as a comparison.
-Every version tried is listed in docs/experiments.md.
+Every version tried is listed in docs/experiments.md, with the reason for the choice.
 
 The final year (HOLDOUT_YEAR) is kept back. Each time you look at a score and
 change the model, you fit it a little to that score, so one year must stay unseen.
@@ -29,22 +26,21 @@ from sklearn.metrics import log_loss
 
 from marksights.model import dataset
 from marksights.model.features import FEATURES, STOCK_FEATURES
-from marksights.model.models import EMBARGO, BaseRates, RawTrees, Simple, Trees
+from marksights.model.models import EMBARGO, BaseRates, Simple, Trees
 
 TEST_YEARS = range(2019, 2025)
 HOLDOUT_YEAR = 2025
 OUTPUT = Path("models")
 
-INPUTS = list(STOCK_FEATURES)
+INPUTS = list(FEATURES)
 PROBABILITIES = ["p_sell", "p_hold", "p_buy"]
 
 
 MODELS = {  # name: (how to make it, which features it sees)
     "base rates": (BaseRates, INPUTS),
-    "simple": (Simple, INPUTS),
+    "simple": (Simple, list(STOCK_FEATURES)),
     "lightgbm": (Trees, INPUTS),
-    "unmixed": (RawTrees, INPUTS),
-    "with economy": (Trees, list(FEATURES)),
+    "no economy": (Trees, list(STOCK_FEATURES)),
 }
 
 
@@ -111,16 +107,19 @@ def verdict_on(results: pd.DataFrame) -> str:
     # How far the average could be off by luck, judging by how much the years differ.
     margin = 2 * yearly["rank_ic"].std() / len(yearly) ** 0.5
     average = yearly["rank_ic"].mean()
-    ranking = f"Its ranking was right in {good_years} ({average:.3f}, give or take {margin:.3f}"
-    ranking += ")." if average > margin else "), which could still be luck."
+    score_text = f"rank IC {average:.3f}, give or take {margin:.3f}, above 0 in {good_years}"
+    if average > margin:
+        ranking = f"It can tell stronger stocks from weaker ones ({score_text})."
+    else:
+        ranking = f"It has not shown that it can tell winners from losers ({score_text})."
     if trees["log_loss"] >= base["log_loss"]:
         return (
-            "LightGBM's probabilities are no better than always quoting past averages,"
+            "The model's probabilities are no better than always quoting past averages,"
             f" so don't trust its verdicts yet. {ranking}"
         )
     if trees["log_loss"] >= simple["log_loss"]:
-        return f"LightGBM beats past averages, but the simple model does as well. {ranking}"
-    return f"LightGBM beats both baselines. {ranking}"
+        return f"The model beats past averages, but the simple one does as well. {ranking}"
+    return f"The model's probabilities beat both baselines. {ranking}"
 
 
 def print_results(results: pd.DataFrame) -> None:
