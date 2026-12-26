@@ -17,21 +17,43 @@ from marksights.ingest import prices, universe
 START = dt.date(2015, 1, 1)
 OVERLAP = dt.timedelta(days=10)
 PAUSE_SECONDS = 0.3
+RETRY_SECONDS = 60
+
+# With fewer stored days than this, the first load was cut short: start again.
+SHORT_HISTORY = 30
+
+NO_DATA = "no data"
+NOT_THE_MEMBER = "no data from its time in the index"
+
+# This many failures in a row means the connection is gone, not one bad ticker.
+GIVE_UP_AFTER = 5
 
 
-def update_ticker(ticker: str, conn, now: pd.Timestamp) -> str:
-    """Bring one ticker up to date and return a short description of what happened."""
+def update_ticker(
+    ticker: str, conn, now: pd.Timestamp, left_index: dt.date | None = None
+) -> str:
+    """Bring one ticker up to date and return a short description of what happened.
+
+    `left_index` is the day a former member left the S&P 500. Tickers get reused:
+    SE was Spectra Energy until 2017 and is Sea Limited now. Prices that only
+    start after that day belong to another company, so they are not kept.
+    """
     tomorrow = now.date() + dt.timedelta(days=1)  # yfinance leaves out the end date
-    last = conn.execute(
-        "SELECT max(trade_date) FROM market.prices_daily WHERE ticker = %s AND source = %s",
+    first, last, days = conn.execute(
+        "SELECT min(trade_date), max(trade_date), count(*) FROM market.prices_daily"
+        " WHERE ticker = %s AND source = %s",
         (ticker, prices.SOURCE),
-    ).fetchone()[0]
+    ).fetchone()
 
-    first_day = START if last is None else last - OVERLAP
+    first_day = START if days < SHORT_HISTORY else last - OVERLAP
     raw = prices.fetch_history(ticker, first_day, tomorrow)
     df = prices.drop_unfinished(prices.parse_history(raw, ticker), now)
     if df.empty:
-        return "no data"
+        return NO_DATA
+
+    if left_index is not None and min(first or dt.date.max, df["trade_date"].min()) > left_index:
+        prices.delete_ticker(ticker, conn)
+        return NOT_THE_MEMBER
 
     if last is not None:
         stored = {
@@ -61,31 +83,56 @@ def refresh(conn, limit: int | None = None) -> None:
     if not current:
         raise RuntimeError("The S&P 500 list is empty. Load the universe first.")
     members = sorted(universe.all_tickers_since(current, changes, START))
+    left_index = universe.left_index_on(current, changes)
     tickers = prices.BENCHMARKS + members[:limit]
     now = pd.Timestamp.now(tz=prices.MARKET_TZ)
 
-    no_data, failed = [], []
+    # An early version read blank cells in the change log as a ticker called "NaN".
+    prices.delete_ticker("NaN", conn)
+
+    no_data, failed, failed_in_a_row = [], [], 0
     for number, ticker in enumerate(tickers, start=1):
         try:
             try:
-                result = update_ticker(ticker, conn, now)
-            except YFRateLimitError:
-                print("Yahoo asked us to slow down. Waiting a minute.")
-                time.sleep(60)
-                result = update_ticker(ticker, conn, now)
+                result = update_ticker(ticker, conn, now, left_index.get(ticker))
+            except (YFRateLimitError, OSError) as error:  # OSError covers network problems
+                print(f"{ticker}: {type(error).__name__}. Trying again in a minute.")
+                time.sleep(RETRY_SECONDS)
+                result = update_ticker(ticker, conn, now, left_index.get(ticker))
+            failed_in_a_row = 0
         except psycopg.OperationalError:
             raise  # the database is gone, so every other ticker would fail too
         except Exception as error:  # noqa: BLE001 - one bad ticker must not stop the other 600
             conn.rollback()
             failed.append(ticker)
+            failed_in_a_row += 1
             result = f"FAILED ({type(error).__name__}: {error})"
-        if result == "no data":
+        if result in (NO_DATA, NOT_THE_MEMBER):
             no_data.append(ticker)
         print(f"[{number}/{len(tickers)}] {ticker}: {result}")
+        if failed_in_a_row == GIVE_UP_AFTER:
+            raise RuntimeError(
+                f"{GIVE_UP_AFTER} tickers in a row failed, so prices stopped at {ticker}."
+                " Check the internet connection and run it again."
+            )
         time.sleep(PAUSE_SECONDS)
 
-    if no_data:
-        print(f"No data for {len(no_data)} tickers (usually delisted): {', '.join(no_data)}")
+    former = [ticker for ticker in no_data if ticker in left_index]
+    missing = [ticker for ticker in no_data if ticker not in left_index]
+    if former:
+        print(f"No data for {len(former)} former members (expected): {', '.join(former)}")
+    if missing:
+        print(f"NO DATA FOR {len(missing)} CURRENT MEMBERS (not expected): {', '.join(missing)}")
+    short = [
+        ticker
+        for (ticker,) in conn.execute(
+            "SELECT ticker FROM market.prices_daily WHERE source = %s"
+            " GROUP BY ticker HAVING count(*) < %s ORDER BY ticker",
+            (prices.SOURCE, SHORT_HISTORY),
+        )
+    ]
+    if short:
+        print(f"Under {SHORT_HISTORY} days of prices: {', '.join(short)}")
     if failed:
         raise RuntimeError(f"{len(failed)} tickers failed: {', '.join(failed)}")
 

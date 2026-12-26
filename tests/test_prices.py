@@ -4,6 +4,8 @@ import datetime as dt
 import math
 
 import pandas as pd
+import pytest
+from yfinance.exceptions import YFTzMissingError
 
 from marksights.ingest import prices
 
@@ -109,3 +111,20 @@ def test_actions_keep_only_real_events():
         (D(2024, 1, 2), "dividend", 0.24),
         (D(2024, 1, 5), "split", 4.0),
     ]
+
+
+def test_unknown_ticker_is_empty_but_a_lost_connection_is_an_error(monkeypatch):
+    """A dropped connection must never look like a delisted company."""
+
+    def answer_with(error):
+        def history(*args, **kwargs):
+            raise error
+
+        monkeypatch.setattr(prices.yf.Ticker, "history", history)
+
+    answer_with(YFTzMissingError("GONE"))
+    assert prices.fetch_history("GONE", D(2024, 1, 1), D(2024, 1, 5)).empty
+    answer_with(ConnectionError("no internet"))
+    with pytest.raises(ConnectionError):
+        prices.fetch_history("NFLX", D(2024, 1, 1), D(2024, 1, 5))
+    assert prices.yf.config.debug.hide_exceptions is False

@@ -125,6 +125,13 @@ def all_tickers_since(current: list[str], changes: pd.DataFrame, start: dt.date)
     return set(current) | set(removed_later.dropna())
 
 
+def left_index_on(current: list[str], changes: pd.DataFrame) -> dict[str, dt.date]:
+    """The last day each former member left the index. Today's members are not in it."""
+    former = changes.dropna(subset=["removed"])
+    former = former[~former["removed"].isin(current)]
+    return former.groupby("removed")["effective_date"].max().to_dict()
+
+
 def save_universe(current: pd.DataFrame, changes: pd.DataFrame, conn) -> None:
     """Replace the stored member list and change log with a fresh download."""
     if len(current) < 450 or changes.empty:
@@ -144,8 +151,11 @@ def save_universe(current: pd.DataFrame, changes: pd.DataFrame, conn) -> None:
             " (effective_date, added, removed, removed_name, available_at)"
             " VALUES (%s, %s, %s, %s, %s)",
             [
-                (row.effective_date, row.added, row.removed, row.removed_name, row.effective_date)
-                for row in changes.itertuples(index=False)
+                # A blank can be NaN here, which Postgres would store as the text "NaN".
+                (day, *(None if pd.isna(v) else v for v in names), day)
+                for day, *names in changes[
+                    ["effective_date", "added", "removed", "removed_name"]
+                ].itertuples(index=False)
             ],
         )
     conn.commit()
