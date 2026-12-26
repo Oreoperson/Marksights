@@ -12,10 +12,13 @@ dependencies = [
     "lxml>=5.0",
     "lightgbm>=4.5",
     "scikit-learn>=1.5,<1.10",
+    "anthropic>=2.25",
+    "pypdf>=5.0",
+    "pydantic>=2.7",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.6"]
+dev = ["pytest>=8", "ruff>=0.6", "reportlab>=4.0"]
 
 [build-system]
 requires = ["hatchling"]
