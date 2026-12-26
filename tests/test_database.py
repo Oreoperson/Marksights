@@ -15,6 +15,7 @@ from psycopg import conninfo
 
 from marksights.db.apply import apply_schema
 from marksights.ingest import edgar, load_prices, news, prices, refresh, universe
+from marksights.model import dataset
 
 URL = os.environ.get("TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL is not set")
@@ -167,6 +168,7 @@ def test_universe_round_trip(conn):
             "name": "Name",
             "sector": "Energy",
             "cik": range(500),
+            "added_on": [pd.Timestamp("2020-05-01"), *[pd.NaT] * 499],
         }
     )
     changes = pd.DataFrame(
@@ -210,3 +212,21 @@ def test_redact_hides_keys():
     message = "400 for url 'https://x.test/?series_id=DFF&api_key=secret&file_type=json'"
     assert "secret" not in refresh.redact(message)
     assert "file_type=json" in refresh.redact(message)
+
+
+def test_model_loads_its_data_without_access_to_analyst_views(conn, database, monkeypatch):
+    prices.save_prices(prices.parse_history(bars([10.0, 11.0]), "SPY"), conn)
+    settings = type("Settings", (), {"database_url": database})
+    monkeypatch.setattr(dataset, "get_settings", lambda: settings)
+    with dataset.connect_as_model() as model_conn:
+        tables = dataset.load_tables(model_conn)
+    assert list(tables.prices["close"]) == [10.0, 11.0]
+    assert tables.prices["trade_date"].iloc[0] == pd.Timestamp("2024-01-02")
+
+    conn.execute("GRANT USAGE ON SCHEMA analyst TO model_reader")
+    conn.commit()
+    try:
+        with pytest.raises(RuntimeError, match="must not"):
+            dataset.connect_as_model()
+    finally:
+        apply_schema(conn)  # takes the access away again
