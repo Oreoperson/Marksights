@@ -75,3 +75,9 @@ def test_find_companies_rejects_a_reused_ticker():
     }
     found = edgar.find_companies([("GOOGL", 44), ("GOOG", 44)], changes, sec)
     assert found == {44: "GOOG", 11: "GAP"}  # XYZ is another company now; OLD left before START
+
+
+def test_old_sec_numbers_are_loaded_without_a_ticker():
+    companies = edgar.with_predecessors([(1, "AAPL"), (2, "XOM")])
+    assert companies[:2] == [(1, "AAPL", "AAPL"), (2, "XOM", "XOM")]
+    assert companies[2:] == [(34088, None, "XOM (old SEC number)")]

@@ -126,6 +126,15 @@ def test_market_value_survives_a_later_split():
     assert 10 * 100 * 4.0 == 40 * 100
 
 
+def test_old_accounts_are_used_until_the_first_report_under_the_new_number(monkeypatch):
+    monkeypatch.setattr(dataset, "PREDECESSORS", {"APA": [1]})
+    days = pd.to_datetime(["2020-02-01", "2021-05-01", "2021-08-01"])
+    facts = pd.DataFrame({"cik": [1, 2, 1], "available_at": days, "value": [10.0, 20.0, 30.0]})
+    rows = pd.DataFrame({"ticker": ["APA", "XYZ"], "cik": [2.0, np.nan]})
+    joined = dataset.join_predecessors(facts, rows)
+    assert sorted(joined.loc[joined["cik"] == 2, "value"]) == [10.0, 20.0]
+
+
 def label_for(stock, etf, monkeypatch):
     monkeypatch.setattr(dataset, "HORIZON", 3)
     days = pd.bdate_range("2020-01-01", periods=5)

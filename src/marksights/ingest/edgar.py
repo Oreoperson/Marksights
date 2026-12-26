@@ -59,6 +59,27 @@ TAGS = {
     "EntityCommonStockSharesOutstanding",
 }
 
+# Some companies got a new SEC number (CIK) after a merger or a move to a new
+# legal home. Their older accounts are still filed under the old number.
+PREDECESSORS = {
+    "APA": [6769],
+    "APO": [1411494],
+    "AVGO": [1441634, 1649338],
+    "BG": [1144519],
+    "BLK": [1364742],
+    "CI": [701221],
+    "DIS": [1001039],
+    "GOOG": [1288776],
+    "GOOGL": [1288776],
+    "LIN": [884905],  # Praxair
+    "MRVL": [1058057],
+    "SKYD": [813828],  # Paramount
+    "TKO": [1091907],  # WWE
+    "VTRS": [1623613],  # Mylan
+    "XOM": [34088],
+    "XRX": [108772],
+}
+
 FILING_COLUMNS = ["accession_no", "cik", "form_type", "period_of_report", "available_at"]
 FACT_COLUMNS = [
     "cik", "tag", "unit", "period_start", "period_end", "value",
@@ -133,7 +154,7 @@ def _tuples(df: pd.DataFrame) -> list[tuple]:
     ]
 
 
-def save_company(cik: int, ticker: str, name: str, sic: str | None, conn) -> None:
+def save_company(cik: int, ticker: str | None, name: str, sic: str | None, conn) -> None:
     conn.execute(
         "INSERT INTO market.companies (cik, ticker, name, sic) VALUES (%s, %s, %s, %s)"
         " ON CONFLICT (cik) DO UPDATE"
@@ -202,7 +223,18 @@ def _accessions(table: str, cik: int, conn) -> set[str]:
     return {accession for (accession,) in rows}
 
 
-def update_company(cik: int, ticker: str, http: JsonClient, conn) -> tuple[int, int]:
+def with_predecessors(companies: list[tuple[int, str]]) -> list[tuple[int, str | None, str]]:
+    """Add the old SEC numbers, as (cik, ticker, name to print).
+
+    Old numbers are saved without a ticker, so that a ticker still leads to
+    exactly one company.
+    """
+    out = [(cik, ticker, ticker) for cik, ticker in companies]
+    old = {cik: ticker for _, ticker in companies for cik in PREDECESSORS.get(ticker, [])}
+    return out + [(cik, None, f"{ticker} (old SEC number)") for cik, ticker in old.items()]
+
+
+def update_company(cik: int, ticker: str | None, http: JsonClient, conn) -> tuple[int, int]:
     """Load one company's filings and fundamentals. Returns (new filings, new facts)."""
     info = http.get_json(SUBMISSIONS_URL.format(name=f"CIK{cik:010d}.json"))
     blocks = [info["filings"]["recent"]]
@@ -253,8 +285,8 @@ def refresh(conn, limit: int | None = None) -> None:
         http = JsonClient(client, per_second=8)  # a little under the SEC's limit of 10
         sec_tickers = http.get_json(TICKERS_URL, max_age=dt.timedelta(days=1))
         companies = sorted(find_companies(members, changes, sec_tickers).items(), key=lambda c: c[1])
-        companies = companies[:limit]
-        for number, (cik, ticker) in enumerate(companies, start=1):
+        companies = with_predecessors(companies[:limit])
+        for number, (cik, ticker, label) in enumerate(companies, start=1):
             try:
                 filings, facts = update_company(cik, ticker, http, conn)
                 result = f"{filings} new filings, {facts} new facts"
@@ -262,9 +294,9 @@ def refresh(conn, limit: int | None = None) -> None:
                 raise
             except Exception as error:  # noqa: BLE001 - one bad company must not stop the rest
                 conn.rollback()
-                failed.append(ticker)
+                failed.append(label)
                 result = f"FAILED ({type(error).__name__}: {error})"
-            print(f"[{number}/{len(companies)}] {ticker}: {result}")
+            print(f"[{number}/{len(companies)}] {label}: {result}")
     if failed:
         raise RuntimeError(f"{len(failed)} companies failed: {', '.join(failed)}")
 
