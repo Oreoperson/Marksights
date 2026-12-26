@@ -86,8 +86,10 @@ def test_ticker_that_left_and_came_back():
 
 MEMBERS_PAGE = """
 <table><tr><th>Something</th><th>Else</th></tr><tr><td>1</td><td>2</td></tr></table>
-<table><tr><th>Symbol</th><th>Security</th><th>GICS Sector</th><th>CIK</th></tr>
-<tr><td>BRK.B</td><td>Berkshire Hathaway</td><td>Financials</td><td>0001067983</td></tr></table>"""
+<table><tr><th>Symbol</th><th>Security</th><th>GICS Sector</th><th>Date added</th>
+<th>CIK</th></tr>
+<tr><td>BRK.B</td><td>Berkshire Hathaway</td><td>Financials</td>
+<td>2010-02-16</td><td>0001067983</td></tr></table>"""
 
 # Same headings as the live page on 2026-12-21, including the trailing Refs column.
 CHANGES_PAGE = """
@@ -115,6 +117,7 @@ def test_fetch_reads_both_pages(capsys):
     current, changes = fetch(MEMBERS_PAGE, CHANGES_PAGE)
     assert list(current["ticker"]) == ["BRK.B"]
     assert int(current.loc[0, "cik"]) == 1067983
+    assert current.loc[0, "added_on"].date() == D(2010, 2, 16)
     assert list(changes["effective_date"]) == [D(2024, 6, 1), D(2019, 5, 1)]
     assert list(changes["added"]) == ["NEWCO", None]
     assert list(changes["removed_name"]) == ["Old Co", "Dead Inc"]

@@ -55,7 +55,7 @@ def _clean(column: pd.Series) -> list[str | None]:
 def fetch_wikipedia_tables(client: httpx.Client) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Download both S&P 500 pages and return (current, changes).
 
-    current: columns ticker, name, sector, cik   (one row per member today)
+    current: columns ticker, name, sector, cik, added_on   (one row per member today)
     changes: columns effective_date (datetime.date), added, removed, removed_name
              (None when that side is blank)
     """
@@ -74,6 +74,10 @@ def fetch_wikipedia_tables(client: httpx.Client) -> tuple[pd.DataFrame, pd.DataF
             "sector": _clean(cur["GICS Sector"]),
             "cik": cur["CIK"],
         }
+    )
+    joined = _clean(cur["Date added"]) if "Date added" in cur else None
+    current["added_on"] = pd.to_datetime(
+        pd.Series(joined, index=cur.index, dtype=object), format="%Y-%m-%d", errors="coerce"
     )
 
     needed = {"Effective Date", "Added Ticker", "Removed Ticker", "Removed Security"}
@@ -139,9 +143,16 @@ def save_universe(current: pd.DataFrame, changes: pd.DataFrame, conn) -> None:
     with conn.transaction(), conn.cursor() as cur:
         cur.execute("DELETE FROM market.sp500_members")
         cur.executemany(
-            "INSERT INTO market.sp500_members (ticker, name, sector, cik) VALUES (%s, %s, %s, %s)",
+            "INSERT INTO market.sp500_members (ticker, name, sector, cik, added_on)"
+            " VALUES (%s, %s, %s, %s, %s)",
             [
-                (row.ticker, row.name, row.sector, int(row.cik))
+                (
+                    row.ticker,
+                    row.name,
+                    row.sector,
+                    int(row.cik),
+                    None if pd.isna(row.added_on) else row.added_on.date(),
+                )
                 for row in current.itertuples(index=False)
             ],
         )

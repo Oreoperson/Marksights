@@ -5,10 +5,9 @@ an independent model's verdict. See README.md for the plan and architecture.
 
 ## How to work with me
 
-- I'm building this myself and want to learn. Act as a pair programmer and mentor.
-- Do not write the ingestion modules (`src/marksights/ingest/*.py`) or model code
-  for me unless I ask. Explain, give hints, review, and point at docs instead.
-- Plumbing (config, Docker, packaging, CI) you may write, but say what you changed.
+- Claude writes the code, one PR per piece, and explains each piece in plain words.
+  I review, run it on my PC and make the decisions. (Changed on 2026-12-26. Before
+  that I wrote the ingestion code myself, with Claude as a mentor.)
 - When I ask for a review, flag look-ahead and leakage risks first, then bugs, then style.
 
 ## Hard rules (never break these)
@@ -32,6 +31,8 @@ an independent model's verdict. See README.md for the plan and architecture.
 - `src/marksights/db/schema.sql`: database schema (`market` and `analyst` schemas)
 - `src/marksights/ingest/`: one module per source (fred, universe, prices, edgar, news);
   `refresh.py` runs them all, `http.py` holds rate limits, retries and the cache
+- `src/marksights/model/`: `features.py` (pure functions), `dataset.py` (point-in-time table
+  and labels, reads as `model_reader`), `train.py` (year-by-year test), `predict.py`
 - `tests/`: pytest; tests must not hit the network (use fixtures)
 
 ## Commands
@@ -43,6 +44,8 @@ cp .env.example .env            # then fill in keys
 docker compose up -d            # Postgres + TimescaleDB, schema applied on first start
 python -m marksights.ingest.refresh            # update all data (add --limit 5 for a trial)
 python -m marksights.ingest.refresh --status   # what is stored
+python -m marksights.model.train               # build features, test year by year, save the model
+python -m marksights.model.predict AAPL        # verdict and the reasons for it
 pytest -v
 ruff check .
 ```

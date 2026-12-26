@@ -118,6 +118,7 @@ CREATE TABLE IF NOT EXISTS market.sp500_members (
     cik           BIGINT NOT NULL,
     available_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE market.sp500_members ADD COLUMN IF NOT EXISTS added_on DATE;  -- when it joined
 
 CREATE TABLE IF NOT EXISTS market.sp500_changes (
     effective_date DATE NOT NULL,

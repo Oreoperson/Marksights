@@ -10,6 +10,8 @@ dependencies = [
     "python-dotenv>=1.0",
     "yfinance>=0.2.50",
     "lxml>=5.0",
+    "lightgbm>=4.5",
+    "scikit-learn>=1.5,<1.10",
 ]
 
 [project.optional-dependencies]
