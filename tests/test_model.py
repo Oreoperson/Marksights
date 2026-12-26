@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 
 from marksights.ingest import universe
-from marksights.model import dataset, features, predict, sectors, train
+from marksights.model import dataset, features, models, predict, sectors, train
 
 D = dt.date
 
@@ -191,13 +191,13 @@ def test_model_finds_a_real_pattern(results):
 def test_model_finds_nothing_in_pure_luck(results):
     """If this scores well, the test itself is leaking the answers."""
     assert abs(results[0.0].loc[("lightgbm", "all"), "rank_ic"]) < 0.15
-    assert "Don't trust" in train.verdict_on(results[0.0].reset_index())
+    assert "don't trust" in train.verdict_on(results[0.0].reset_index())
 
 
 def test_drivers_add_up_to_the_difference_between_buy_and_sell(panel):
     X = dataset.model_input(panel)
     known = panel["label"].notna()
-    model = train.boosted_trees().fit(X[known], panel.loc[known, "label"])
+    model = models.boosted_trees().fit(X[known], panel.loc[known, "label"])
     pushes = predict.drivers(model, X.head(5))
     raw = np.asarray(model.predict_proba(X.head(5), raw_score=True))
     everything = np.asarray(model.predict_proba(X.head(5), pred_contrib=True)).reshape(5, 3, -1)
@@ -205,3 +205,30 @@ def test_drivers_add_up_to_the_difference_between_buy_and_sell(panel):
     np.testing.assert_allclose(
         pushes.sum(axis=1) + constant, raw[:, dataset.BUY] - raw[:, dataset.SELL], atol=1e-6
     )
+
+
+def test_mixing_keeps_the_ranking_and_practises_on_the_past(monkeypatch):
+    panel = dataset.build_panel(fake_market.make(end="2020-12-31"))
+    X = dataset.model_input(panel)[train.INPUTS]
+    known = panel["label"].notna()
+    when = panel.loc[known, ["date", "label_known"]]
+    seen = []
+    real = models.boosted_trees
+
+    def spy():
+        model = real()
+        fit = model.fit
+        monkeypatch.setattr(model, "fit", lambda X, y: (seen.append(X.index), fit(X, y))[1])
+        return model
+
+    monkeypatch.setattr(models, "boosted_trees", spy)
+    mixed = models.Trees().fit(X[known], panel.loc[known, "label"], when)
+    practice_rows = panel.loc[seen[0]]
+    dates = np.sort(when["date"].unique())
+    assert practice_rows["label_known"].max() < pd.Timestamp(dates[len(dates) * 2 // 3])
+
+    month = X[panel["date"] == panel["date"].max()]
+    plain, modest = mixed.model.predict_proba(month), mixed.predict_proba(month)
+    np.testing.assert_allclose(modest.sum(axis=1), 1)
+    ranks = [pd.Series(p[:, dataset.BUY] - p[:, dataset.SELL]) for p in (plain, modest)]
+    assert ranks[0].corr(ranks[1], method="spearman") > 0.999

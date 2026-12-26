@@ -16,8 +16,8 @@ import numpy as np
 import pandas as pd
 
 from marksights.model import dataset
-from marksights.model.features import FEATURES, MACRO_FEATURES
-from marksights.model.train import OUTPUT
+from marksights.model.features import FEATURES
+from marksights.model.train import INPUTS, OUTPUT
 
 
 def drivers(model, X: pd.DataFrame) -> pd.DataFrame:
@@ -31,12 +31,9 @@ def drivers(model, X: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(parts[:, dataset.BUY] - parts[:, dataset.SELL], X.index, X.columns)
 
 
-def describe_value(name: str, value: float, rank: float) -> str:
-    if pd.isna(value):
-        return "not reported"
-    if name in MACRO_FEATURES:
-        return f"{value:.3g}"
-    return f"higher than {rank + 0.5:.0%} of the index"
+def describe_rank(rank: float) -> str:
+    """X holds ranks from -0.5 (lowest in the index) to 0.5 (highest)."""
+    return "not reported" if pd.isna(rank) else f"higher than {rank + 0.5:.0%} of the index"
 
 
 def main() -> int:
@@ -48,7 +45,7 @@ def main() -> int:
         print("No model yet. Run: python -m marksights.model.train")
         return 1
     saved = joblib.load(OUTPUT / "model.joblib")
-    if saved["features"] != list(FEATURES):
+    if saved["features"] != INPUTS:
         print("The features changed since training. Run: python -m marksights.model.train")
         return 1
 
@@ -57,9 +54,9 @@ def main() -> int:
     market = tables.prices.loc[tables.prices["ticker"] == dataset.MARKET, "trade_date"]
     today = market.max()
     panel = dataset.build_panel(tables, [today])
-    X = dataset.model_input(panel)
+    X = dataset.model_input(panel)[INPUTS]
     probabilities = saved["model"].predict_proba(X)
-    pushes = drivers(saved["model"], X)
+    pushes = drivers(saved["model"].model, X)
 
     print(f"Using prices up to {today:%d %B %Y}")
     print("In testing: " + json.loads((OUTPUT / "backtest.json").read_text())["summary"])
@@ -75,8 +72,7 @@ def main() -> int:
         strongest = pushes.loc[i].sort_values(key=abs, ascending=False).head(6)
         for name, push in strongest.items():
             towards = "Buy " if push > 0 else "Sell"
-            detail = describe_value(name, panel.at[i, name], X.at[i, name])
-            print(f"  {towards} {abs(push):.2f}  {FEATURES[name]} ({detail})")
+            print(f"  {towards} {abs(push):.2f}  {FEATURES[name]} ({describe_rank(X.at[i, name])})")
     return 0
 
 

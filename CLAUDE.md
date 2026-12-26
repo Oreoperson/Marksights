@@ -32,7 +32,9 @@ an independent model's verdict. See README.md for the plan and architecture.
 - `src/marksights/ingest/`: one module per source (fred, universe, prices, edgar, news);
   `refresh.py` runs them all, `http.py` holds rate limits, retries and the cache
 - `src/marksights/model/`: `features.py` (pure functions), `dataset.py` (point-in-time table
-  and labels, reads as `model_reader`), `train.py` (year-by-year test), `predict.py`
+  and labels, reads as `model_reader`), `models.py`, `train.py` (year-by-year test), `predict.py`
+- `docs/experiments.md`: every model version tried. Add a row for each new one, and never
+  tune against the hold-out year (2025)
 - `tests/`: pytest; tests must not hit the network (use fixtures)
 
 ## Commands
