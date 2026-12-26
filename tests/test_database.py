@@ -88,6 +88,47 @@ def test_incomplete_reload_keeps_the_old_history(conn, monkeypatch):
     assert count(conn, "prices_daily") == 2
 
 
+def test_history_cut_short_is_loaded_again_from_the_start(conn, monkeypatch):
+    now = pd.Timestamp("2024-06-03 20:00", tz=NY)
+    monkeypatch.setattr(prices, "fetch_history", lambda *args: bars([10.0], first="2024-05-31"))
+    load_prices.update_ticker("AAA", conn, now)
+
+    starts = []
+
+    def full(ticker, start, end):
+        starts.append(start)
+        return bars([10.0] * 109)  # 2 January to 31 May
+
+    monkeypatch.setattr(prices, "fetch_history", full)
+    assert load_prices.update_ticker("AAA", conn, now) == "108 new"
+    load_prices.update_ticker("AAA", conn, now)
+    assert starts == [load_prices.START, D(2024, 5, 21)]
+
+
+def test_reused_ticker_is_removed_but_a_real_former_member_is_kept(conn, monkeypatch):
+    now = pd.Timestamp("2024-06-03 20:00", tz=NY)
+    monkeypatch.setattr(prices, "fetch_history", lambda *args: bars([10.0] * 40))
+    load_prices.update_ticker("SE", conn, now)  # stored before the check existed
+    assert load_prices.update_ticker("SE", conn, now, D(2017, 2, 28)) == load_prices.NOT_THE_MEMBER
+    assert count(conn, "prices_daily") == 0
+    assert load_prices.update_ticker("OLD", conn, now, D(2024, 1, 31)) == "40 new"
+    assert load_prices.update_ticker("OLD", conn, now, D(2024, 1, 31)) == "0 new"
+
+
+def test_lost_connection_stops_the_price_step(conn, monkeypatch):
+    changes = pd.DataFrame(columns=["effective_date", "added", "removed", "removed_name"])
+    monkeypatch.setattr(universe, "load_universe", lambda conn: (["AAA"], changes))
+    monkeypatch.setattr(load_prices, "RETRY_SECONDS", 0)
+    monkeypatch.setattr(load_prices, "PAUSE_SECONDS", 0)
+
+    def offline(*args):
+        raise ConnectionError("no internet")
+
+    monkeypatch.setattr(prices, "fetch_history", offline)
+    with pytest.raises(RuntimeError, match="internet connection"):
+        load_prices.refresh(conn)
+
+
 class FakeSec:
     def __init__(self):
         self.calls = []
@@ -130,10 +171,10 @@ def test_universe_round_trip(conn):
     )
     changes = pd.DataFrame(
         {
-            "effective_date": [D(2024, 6, 1), D(2019, 5, 1)],
-            "added": ["T1", None],
-            "removed": ["OLD", "DEAD"],
-            "removed_name": ["Old Co", None],
+            "effective_date": [D(2024, 6, 1), D(2019, 5, 1), D(2018, 5, 1)],
+            "added": ["T1", None, "T2"],
+            "removed": ["OLD", "DEAD", None],
+            "removed_name": ["Old Co", None, None],
         }
     )
     universe.save_universe(current, changes, conn)
@@ -141,6 +182,8 @@ def test_universe_round_trip(conn):
     tickers, log = universe.load_universe(conn)
     assert len(tickers) == 500
     assert universe.members_as_of(tickers, log, D(2020, 1, 1)) == set(tickers) - {"T1"} | {"OLD"}
+    assert universe.all_tickers_since(tickers, log, D(2015, 1, 1)) == set(tickers) | {"OLD", "DEAD"}
+    assert universe.left_index_on(tickers, log) == {"OLD": D(2024, 6, 1), "DEAD": D(2019, 5, 1)}
     with pytest.raises(ValueError, match="Did the page change"):
         universe.save_universe(current.head(3), changes, conn)
 

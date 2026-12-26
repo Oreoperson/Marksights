@@ -6,8 +6,13 @@ import datetime as dt
 
 import pandas as pd
 import yfinance as yf
+from yfinance.exceptions import YFTickerMissingError
 
 SOURCE = "yfinance"
+
+# By default yfinance turns a lost connection into "no data", which looks just
+# like a delisted company. Raise the real error instead.
+yf.config.debug.hide_exceptions = False
 
 # US markets close at 16:00 New York time. A day's prices are known from then.
 MARKET_CLOSE = dt.time(16, 0)
@@ -46,8 +51,14 @@ def _rows(df: pd.DataFrame, columns: list[str]) -> list[tuple]:
 
 
 def fetch_history(ticker: str, start: dt.date, end: dt.date) -> pd.DataFrame:
-    """Download daily bars for one ticker, with both Close and Adj Close."""
-    return yf.Ticker(ticker).history(start=start, end=end, auto_adjust=False)
+    """Download daily bars for one ticker, with both Close and Adj Close.
+
+    Empty if Yahoo doesn't have the ticker. A network problem raises an error.
+    """
+    try:
+        return yf.Ticker(ticker).history(start=start, end=end, auto_adjust=False)
+    except YFTickerMissingError:
+        return pd.DataFrame()
 
 
 def parse_history(raw: pd.DataFrame, ticker: str) -> pd.DataFrame:
@@ -136,6 +147,16 @@ def replace_prices(df: pd.DataFrame, conn) -> int:
             cur.executemany(INSERT_PRICE, _rows(df, PRICE_COLUMNS))
     conn.commit()
     return len(df)
+
+
+def delete_ticker(ticker: str, conn) -> None:
+    """Remove everything stored for a ticker that turned out to be the wrong company."""
+    with conn.transaction():
+        for table in ("prices_daily", "corporate_actions"):
+            conn.execute(
+                f"DELETE FROM market.{table} WHERE ticker = %s AND source = %s", (ticker, SOURCE)
+            )
+    conn.commit()
 
 
 def parse_actions(raw: pd.DataFrame, ticker: str) -> pd.DataFrame:
