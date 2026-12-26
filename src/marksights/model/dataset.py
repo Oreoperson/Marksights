@@ -18,6 +18,7 @@ from psycopg import conninfo
 
 from marksights.config import get_settings
 from marksights.ingest import fred, universe
+from marksights.ingest.edgar import PREDECESSORS
 from marksights.model import features as f
 from marksights.model.sectors import MARKET, etf_for
 
@@ -169,9 +170,28 @@ def splits_since(rows: pd.DataFrame, splits: pd.DataFrame) -> np.ndarray:
     return factor
 
 
+def join_predecessors(facts: pd.DataFrame, rows: pd.DataFrame) -> pd.DataFrame:
+    """Give a company the accounts it filed under an older SEC number.
+
+    Only up to its first report under the new number: Apache, for example, still
+    files its own accounts as a subsidiary of APA.
+    """
+    ciks = rows.dropna(subset=["cik"]).drop_duplicates("ticker").set_index("ticker")["cik"]
+    parts = [facts]
+    for new, tickers in ciks.groupby(ciks).groups.items():
+        first_new = facts.loc[facts["cik"] == new, "available_at"].min()
+        for old in {cik for ticker in tickers for cik in PREDECESSORS.get(ticker, [])}:
+            before = facts[facts["cik"] == old]
+            if pd.notna(first_new):
+                before = before[before["available_at"] < first_new]
+            parts.append(before.assign(cik=new))
+    return pd.concat(parts, ignore_index=True)
+
+
 def add_accounts(rows: pd.DataFrame, tables: Tables, close: pd.DataFrame) -> pd.DataFrame:
     """Join each row to the newest accounts filed by its date, and compute the ratios."""
-    facts = tables.facts[tables.facts["cik"].isin(rows["cik"].dropna())].copy()
+    facts = join_predecessors(tables.facts, rows)
+    facts = facts[facts["cik"].isin(rows["cik"].dropna())].copy()
     for column in ("period_start", "period_end", "available_at"):
         facts[column] = facts[column].astype(object).map(
             lambda day: day.date() if pd.notna(day) else None
