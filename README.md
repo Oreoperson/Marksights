@@ -88,6 +88,16 @@ python -m marksights.web
 
 This opens http://localhost:8000 in your browser: price chart with the reports' targets (MTD to 10Y), the model's view and what drove it, every report with its verdict and quotes, and the news. Only your own computer can open it. Keep the command running while you use the page, and stop it with Ctrl+C.
 
+## Updating the data every day
+
+```bash
+python -m marksights.daily --schedule 07:00   # Windows runs the update every day at 7:00
+python -m marksights.daily --status           # when it runs next, and how the last one went
+python -m marksights.daily --unschedule       # stop it
+```
+
+If the PC is off or asleep at that time, the update runs once it is back on. It starts Docker Desktop if needed, works without a window, and keeps the last 30 logs in `data/logs`. The model gives its view on the new data, but it is not trained again.
+
 ## Data sources (free and legal)
 
 | Need | Source | Free tier limit |

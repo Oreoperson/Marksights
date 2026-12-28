@@ -38,6 +38,7 @@ an independent model's verdict. See README.md for the plan and architecture.
 - `src/marksights/compare.py`: report against model, the only place where the two meet
 - `src/marksights/web/`: the terminal page. `app.py` answers the page's questions (FastAPI) and shows
   what `compare.py` found; `static/` is the page itself (plain HTML, CSS and JavaScript, no build step)
+- `src/marksights/daily.py`: runs `refresh.py` every day through Windows Task Scheduler, logs in `data/logs`
 - `docs/experiments.md`: every model version tried. Add a row for each new one, and never
   tune against the hold-out year (2025)
 - `tests/`: pytest; tests must not hit the network (use fixtures)
@@ -56,6 +57,7 @@ python -m marksights.model.predict AAPL        # verdict and the reasons for it
 python -m marksights.reports.read             # read new PDFs in data/reports (free Gemini key)
 python -m marksights.compare                  # every stored report against the model
 python -m marksights.web                      # the terminal page, http://localhost:8000
+python -m marksights.daily --schedule 07:00   # update the data every day (Windows)
 pytest -v
 ruff check .
 ```
