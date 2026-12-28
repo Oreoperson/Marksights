@@ -33,11 +33,8 @@ OLD_PRICE = 14  # days
 ENOUGH_HISTORY = 3 * 252  # periods needed before a share of them means anything
 
 
-def judge(rating: str, probabilities) -> tuple[str, str]:
-    """Does the model back the report's rating? Returns the verdict and why."""
-    model = predict.verdict(probabilities)
-    if model == predict.NO_VIEW:
-        return NEUTRAL, "the model has no clear view"
+def judge(rating: str, model: str) -> tuple[str, str]:
+    """Does the model's call back the report's rating? Returns the verdict and why."""
     if model == rating:
         return SUPPORTS, f"both say {rating}"
     if {model, rating} == {"Buy", "Sell"}:
@@ -135,7 +132,7 @@ def assess(report, view: predict.View | None, conn, today: dt.date) -> Compariso
         why = "the model only covers S&P 500 companies with recent prices"
         result = Comparison(NOT_COMPARED, why)
     else:
-        result = Comparison(*judge(report.rating, view.probabilities[row]))
+        result = Comparison(*judge(report.rating, view.verdict(row)))
 
     if not report.price_target:
         result.target_note = "the report has no confirmed price target"
@@ -173,8 +170,7 @@ def show(report, view: predict.View, conn, today: dt.date) -> None:
     if report.rating:
         print(f"  Report: {report.rating} ({report.rating_as_written})")
     if row is not None:
-        sell, hold, buy = p = view.probabilities[row]
-        print(f"  Model:  {predict.verdict(p)} (Buy {buy:.0%}, Hold {hold:.0%}, Sell {sell:.0%})")
+        print(f"  Model:  {predict.summary(view, row)}")
     if check := result.target:
         print(
             f"  Target: {check.target:,.2f} against {check.price:,.2f} now, {check.move:+.0%} to go"

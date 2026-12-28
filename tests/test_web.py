@@ -51,7 +51,7 @@ def test_missing_facts_become_null_not_nan():
     view.drivers = lambda row: [("Beta", np.float64(0.2), "high")]
     model = web.describe_model(view, 0)
     json.dumps(model, allow_nan=False)
-    assert model["verdict"] == "Buy"
+    assert (model["verdict"], model["rank"], model["companies"]) == ("Buy", 1, 1)
     assert model["facts"]["market_value"] == pytest.approx(5e10)
     assert model["facts"]["price_to_earnings"] is None  # it makes a loss
     assert model["facts"]["sales_growth"] is None

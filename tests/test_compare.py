@@ -8,33 +8,21 @@ import pytest
 
 from marksights import compare
 
-# Sell, Hold, Buy
-MODEL_BUY = np.array([0.20, 0.25, 0.55])
-MODEL_HOLD = np.array([0.20, 0.55, 0.25])
-MODEL_SELL = np.array([0.55, 0.25, 0.20])
-UNSURE = np.array([0.34, 0.30, 0.36])
-
 
 @pytest.mark.parametrize(
     ("rating", "model", "expected"),
     [
-        ("Buy", MODEL_BUY, compare.SUPPORTS),
-        ("Hold", MODEL_HOLD, compare.SUPPORTS),
-        ("Sell", MODEL_SELL, compare.SUPPORTS),
-        ("Buy", MODEL_SELL, compare.CONTRADICTS),
-        ("Sell", MODEL_BUY, compare.CONTRADICTS),
-        ("Buy", MODEL_HOLD, compare.NEUTRAL),
-        ("Hold", MODEL_SELL, compare.NEUTRAL),
-        ("Buy", UNSURE, compare.NEUTRAL),
-        ("Sell", UNSURE, compare.NEUTRAL),
+        ("Buy", "Buy", compare.SUPPORTS),
+        ("Hold", "Hold", compare.SUPPORTS),
+        ("Sell", "Sell", compare.SUPPORTS),
+        ("Buy", "Sell", compare.CONTRADICTS),
+        ("Sell", "Buy", compare.CONTRADICTS),
+        ("Buy", "Hold", compare.NEUTRAL),
+        ("Hold", "Sell", compare.NEUTRAL),
     ],
 )
 def test_verdict(rating, model, expected):
     assert compare.judge(rating, model)[0] == expected
-
-
-def test_an_unsure_model_says_so_instead_of_disagreeing():
-    assert compare.judge("Sell", UNSURE)[1] == "the model has no clear view"
 
 
 def closes(values):

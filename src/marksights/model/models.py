@@ -13,8 +13,31 @@ from sklearn.metrics import log_loss
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
+SELL_BELOW, BUY_ABOVE = 0.3, 0.7
+
 # Gap between the last known outcome in training and the first day predicted.
 EMBARGO = pd.Timedelta(days=30)
+
+
+def places(probabilities) -> np.ndarray:
+    """Where each company stands among all of them that day: near 0 is worst, 1 is best.
+
+    The score is the chance of a Buy minus the chance of a Sell.
+    """
+    probabilities = np.asarray(probabilities)
+    return pd.Series(probabilities[:, 2] - probabilities[:, 0]).rank(pct=True).to_numpy()
+
+
+def call(place: float) -> str:
+    """The top 30% are Buys, the bottom 30% Sells and the rest Holds.
+
+    Ranking, because one share's next 12 months are mostly chance: an honest
+    probability stays close to average, so "above 50%" would almost never happen.
+    What can be asked of a model is which companies look better than which.
+    """
+    if place > BUY_ABOVE:
+        return "Buy"
+    return "Sell" if place <= SELL_BELOW else "Hold"
 
 
 class BaseRates:

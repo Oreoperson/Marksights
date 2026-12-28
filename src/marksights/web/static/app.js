@@ -145,22 +145,27 @@ function showModel(answer) {
     box.replaceChildren(el("p", { className: "soft", textContent: answer.problem }));
     return;
   }
-  const odds = [["Buy", model.buy, "--buy"], ["Hold", model.hold, "--hold"], ["Sell", model.sell, "--sell"]];
+  const chance = (what, own, usual) =>
+    el("li", {}, `${what}: `, el("b", { textContent: percent(own) }), ` (average ${percent(usual)})`);
   const biggest = Math.max(...model.drivers.map((d) => Math.abs(d.push)));
   box.replaceChildren(
     el("p", { className: "call", textContent: model.verdict }),
-    el("div", { className: "odds", ariaHidden: "true" },
-      ...odds.map(([, p, c]) => el("i", { style: `flex:${p};background:var(${c})` }))),
-    el("p", { className: "keys" },
-      ...odds.map(([name, p, c]) => el("span", { style: `--c:var(${c})`, textContent: `${name} ${percent(p)}` }))),
-    el("h3", { textContent: "What moved it most" }),
+    el("p", { textContent: `Ranked ${model.rank} of ${model.companies} companies` }),
+    el("div", { className: "scale", ariaHidden: "true" },
+      el("i", { textContent: "Sell" }), el("i", { textContent: "Hold" }), el("i", { textContent: "Buy" }),
+      el("b", { style: `left:${100 * model.place}%` })),
+    el("p", { className: "soft", textContent: "Over the next 12 months, chance to" }),
+    el("ul", { className: "chances" },
+      chance("Beat its sector by over 10 points", model.buy, model.usual_buy),
+      chance("Trail its sector by over 10 points", model.sell, model.usual_sell)),
+    el("h3", { textContent: "What sets it apart" }),
     el("ul", { className: "drivers" }, ...model.drivers.map((d) =>
       el("li", {},
         `${d.name}, towards ${d.push > 0 ? "Buy" : "Sell"}`,
         el("small", { textContent: d.detail }),
         el("span", { className: "push", ariaHidden: "true" },
           el("i", { className: d.push > 0 ? "" : "down", style: `width:${(100 * Math.abs(d.push)) / biggest}%` }))))),
-    el("p", { className: "soft tested", textContent: `Compares the next 12 months with its sector. In testing: ${model.tested}` }),
+    el("p", { className: "soft tested", textContent: `The top 30% of the index are Buys and the bottom 30% are Sells. ${model.tested}` }),
   );
 }
 

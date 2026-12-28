@@ -18,6 +18,7 @@ import pandas as pd
 
 from marksights.model import dataset
 from marksights.model.features import FEATURES, MACRO_FEATURES
+from marksights.model.models import call, places
 from marksights.model.train import INPUTS, OUTPUT
 
 
@@ -32,28 +33,12 @@ def drivers(model, X: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(parts[:, dataset.BUY] - parts[:, dataset.SELL], X.index, X.columns)
 
 
-CLEAR_LEAD = 0.10
-NO_VIEW = "No clear view"
-
-
-def verdict(probabilities) -> str:
-    """The most likely outcome, if it leads the next one by at least 10 points.
-
-    Without this, 36% against 34% would read as a firm "Sell", and the next small
-    change to the model would turn it into a "Buy".
-    """
-    order = np.argsort(probabilities)
-    if probabilities[order[-1]] - probabilities[order[-2]] < CLEAR_LEAD:
-        return NO_VIEW
-    return dataset.LABELS[order[-1]]
-
-
 def describe(name: str, value: float, x: float) -> str:
     """`x` is what the model saw: for company features, a rank from -0.5 to 0.5."""
     if pd.isna(x):
         return "not reported"
     if name in MACRO_FEATURES:
-        return f"{value:.3g}, the same for every company"
+        return f"{value:.3g} for everyone, but it affects some companies more"
     return f"higher than {x + 0.5:.0%} of the index"
 
 
@@ -66,11 +51,21 @@ class View:
     panel: pd.DataFrame  # ticker and the raw features
     inputs: pd.DataFrame  # what the model saw
     probabilities: np.ndarray  # Sell, Hold, Buy
-    pushes: pd.DataFrame
+    pushes: pd.DataFrame  # towards Buy (+) or Sell (-), compared with the average company
+
+    def __post_init__(self):
+        self.places = places(self.probabilities)
 
     def row(self, ticker: str) -> int | None:
         found = self.panel.index[self.panel["ticker"] == ticker]
         return None if found.empty else found[0]
+
+    def verdict(self, row: int) -> str:
+        return call(self.places[row])
+
+    def rank(self, row: int) -> int:
+        """1 is the company the model likes most."""
+        return 1 + int((self.places > self.places[row]).sum())
 
     def drivers(self, row: int, count: int = 6) -> list[tuple[str, float, str]]:
         """The features that mattered most: description, push, and the company's value."""
@@ -94,13 +89,25 @@ def look() -> View:
     market = tables.prices.loc[tables.prices["ticker"] == dataset.MARKET, "trade_date"]
     panel = dataset.build_panel(tables, [market.max()])
     X = dataset.model_input(panel)[INPUTS]
+    pushes = drivers(saved["model"].model, X)
     return View(
         date=market.max(),
         tested=json.loads((OUTPUT / "backtest.json").read_text())["summary"],
         panel=panel,
         inputs=X,
         probabilities=saved["model"].predict_proba(X),
-        pushes=drivers(saved["model"].model, X),
+        # Something that pushes every company the same way says nothing about the ranking.
+        pushes=pushes - pushes.mean(),
+    )
+
+
+def summary(view: View, row: int) -> str:
+    sell, _, buy = view.probabilities[row]
+    usual_sell, _, usual_buy = view.probabilities.mean(axis=0)
+    return (
+        f"{view.verdict(row)}, ranked {view.rank(row)} of {len(view.places)}"
+        f" (chance of a Buy {buy:.0%}, usually {usual_buy:.0%};"
+        f" of a Sell {sell:.0%}, usually {usual_sell:.0%})"
     )
 
 
@@ -126,8 +133,7 @@ def main() -> int:
         if i is None:
             print(f"\n{ticker}: not in the S&P 500 today, or no recent price")
             continue
-        sell, hold, buy = p = view.probabilities[i]
-        print(f"\n{ticker}: {verdict(p)}   (Buy {buy:.0%}, Hold {hold:.0%}, Sell {sell:.0%})")
+        print(f"\n{ticker}: {summary(view, i)}")
         show_drivers(view, i)
     return 0
 

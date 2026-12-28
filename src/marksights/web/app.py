@@ -184,7 +184,8 @@ def verdict(ticker: str, conn: Database) -> dict:
 
 
 def describe_model(view: predict.View, row: int) -> dict:
-    sell, hold, buy = (float(p) for p in view.probabilities[row])
+    sell, _, buy = (float(p) for p in view.probabilities[row])
+    usual_sell, _, usual_buy = (float(p) for p in view.probabilities.mean(axis=0))
     facts = view.panel.loc[row]
 
     def fact(name: str) -> float | None:
@@ -193,10 +194,14 @@ def describe_model(view: predict.View, row: int) -> dict:
     size, earnings = fact("size"), fact("earnings_yield")
     return {
         "date": view.date.date().isoformat(),
-        "verdict": predict.verdict(view.probabilities[row]),
+        "verdict": view.verdict(row),
+        "rank": view.rank(row),
+        "companies": len(view.places),
+        "place": float(view.places[row]),  # 0 is worst, 1 is best
         "buy": buy,
-        "hold": hold,
+        "usual_buy": usual_buy,
         "sell": sell,
+        "usual_sell": usual_sell,
         "tested": view.tested,
         "drivers": [
             {"name": name, "push": float(push), "detail": detail}
