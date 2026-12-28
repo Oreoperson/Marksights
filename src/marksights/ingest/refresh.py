@@ -60,13 +60,13 @@ def print_status(conn) -> None:
         print(f"{label:<22}{rows:>12,}{names:>8,}   {first or '-'}  {last or '-'}")
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Update the Marksights data store.")
     parser.add_argument("--only", nargs="+", choices=STEPS, help="run just these steps")
     parser.add_argument("--limit", type=int, help="only the first N companies, for a quick trial")
     parser.add_argument("--news-days", type=int, help="load this many past days of news (max 365)")
     parser.add_argument("--status", action="store_true", help="show what is stored and stop")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     problems = {}
     with psycopg.connect(get_settings().database_url) as conn:
