@@ -13,7 +13,7 @@ import pandas as pd
 import psycopg
 import pytest
 from psycopg import conninfo
-from test_reports import PDF, FakeClaude, answer, source
+from test_reports import PDF, FakeGemini, answer, source
 
 from marksights import compare
 from marksights.db.apply import apply_schema
@@ -209,25 +209,25 @@ def test_model_reader_sees_market_but_never_analyst(conn):
             conn.execute(f"SELECT * FROM analyst.{table}")
 
 
-def test_a_report_is_stored_once_and_claude_is_asked_once(conn, tmp_path, capsys):
+def test_a_report_is_stored_once_and_gemini_is_asked_once(conn, tmp_path, capsys):
     path = tmp_path / "acme.pdf"
     path.write_bytes(PDF)
     invented = {"value": 300, "currency": "USD", "source": source("We see it at $300.")}
-    claude = FakeClaude(answer(price_target=invented))
-    read.read_file(path, conn, claude)
-    read.read_file(path, conn, claude)
-    assert len(claude.requests) == 1
+    gemini = FakeGemini(answer(price_target=invented))
+    read.read_file(path, conn, gemini)
+    read.read_file(path, conn, gemini)
+    assert len(gemini.requests) == 1
     query = "SELECT ticker, rating, rating_as_written, price_target, published_at FROM"
     stored = conn.execute(f"{query} analyst.reports").fetchall()
     assert stored == [("ACME", "Buy", "Overweight", None, D(2026, 12, 14))]
     assert "price target 300" in capsys.readouterr().out
 
     # Read again on purpose: the new reading replaces the old one, findings included.
-    claude = FakeClaude(answer())
-    read.read_file(path, conn, claude, again=True)
+    gemini = FakeGemini(answer())
+    read.read_file(path, conn, gemini, again=True)
     assert conn.execute(f"{query} analyst.reports").fetchall()[0][3] == 250
     kinds = conn.execute("SELECT kind FROM analyst.report_findings ORDER BY position").fetchall()
-    assert [k for (k,) in kinds] == ["rating", "date", "target", "price", "projection", "reason"]
+    assert [k for (k,) in kinds] == ["rating", "date", "target", "price", "projection", "thesis", "risk"]
 
 
 def test_status_runs(conn, capsys):

@@ -164,7 +164,7 @@ ALTER TABLE analyst.reports ADD COLUMN IF NOT EXISTS horizon_months INTEGER;
 ALTER TABLE analyst.reports ADD COLUMN IF NOT EXISTS price_then DOUBLE PRECISION; -- in the report
 ALTER TABLE analyst.reports ADD COLUMN IF NOT EXISTS file_name TEXT;
 ALTER TABLE analyst.reports ADD COLUMN IF NOT EXISTS file_sha256 TEXT;           -- same file, one row
-ALTER TABLE analyst.reports ADD COLUMN IF NOT EXISTS read_by TEXT;               -- which Claude model
+ALTER TABLE analyst.reports ADD COLUMN IF NOT EXISTS read_by TEXT;               -- which AI model
 ALTER TABLE analyst.reports ADD COLUMN IF NOT EXISTS read_at TIMESTAMPTZ DEFAULT now();
 CREATE UNIQUE INDEX IF NOT EXISTS reports_file ON analyst.reports (file_sha256);
 
@@ -172,8 +172,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS reports_file ON analyst.reports (file_sha256);
 CREATE TABLE IF NOT EXISTS analyst.report_findings (
     report_id  BIGINT  NOT NULL REFERENCES analyst.reports ON DELETE CASCADE,
     position   INTEGER NOT NULL,               -- order within the report
-    kind       TEXT    NOT NULL,               -- rating, date, target, price, projection, reason, risk
-    label      TEXT    NOT NULL,               -- e.g. 'Revenue', or the reason in one sentence
+    kind       TEXT    NOT NULL,               -- rating, date, target, price, projection,
+                                               -- thesis, catalyst, risk
+    label      TEXT    NOT NULL,               -- e.g. 'Revenue', or the point in one sentence
     period     TEXT,                           -- projections only, e.g. 'FY2027E'
     value      DOUBLE PRECISION,
     unit       TEXT,

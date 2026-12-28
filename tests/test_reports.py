@@ -1,12 +1,12 @@
-"""Tests for marksights.reports. Claude is replaced by a fake, so nothing is sent or paid for."""
+"""Tests for marksights.reports. Gemini is replaced by a fake, so nothing is sent."""
 
 import ast
 import datetime as dt
 import io
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
+from google.genai import errors, types
 from reportlab.pdfgen import canvas
 
 from marksights.reports import extract, read
@@ -50,7 +50,7 @@ def source(quote, page=1):
 
 
 def answer(**changes):
-    """What Claude would return for the PDF above, if it read it correctly."""
+    """What Gemini would return for the PDF above, if it read it correctly."""
     report = {
         "company": "Acme Corp",
         "ticker": "ACME US",
@@ -81,13 +81,19 @@ def answer(**changes):
                 "source": source("Revenue (USD m) 10,400 11,250 12,300", 2),
             }
         ],
-        "reasons": [
+        "thesis": [
             {
                 "summary": "A new factory should lift margins.",
                 "source": source("new factory to lift margins from the second half of next year", 2),
             }
         ],
-        "risks": [],
+        "catalysts": [],
+        "risks": [
+            {
+                "summary": "The housing market is slowing.",
+                "source": source("A slower housing market is the main risk.", 2),
+            }
+        ],
     }
     return Report.model_validate(report | changes)
 
@@ -176,37 +182,70 @@ def test_unreadable_files_say_why():
         extract.read_pages(make_pdf(COVER, password="secret"))
 
 
-class FakeClaude:
-    """Stands in for anthropic.Anthropic and remembers what it was sent."""
+def reply(text, reason="STOP"):
+    content = types.Content(parts=[types.Part(text=text)])
+    candidate = types.Candidate(content=content, finish_reason=types.FinishReason[reason])
+    return types.GenerateContentResponse(candidates=[candidate])
 
-    def __init__(self, report, stop_reason="end_turn"):
-        self.beta = SimpleNamespace(messages=self)
+
+def problem(code):
+    kind = errors.ClientError if code < 500 else errors.ServerError
+    return kind(code, {"error": {"message": f"error {code}", "status": "X"}})
+
+
+class FakeGemini:
+    """Stands in for genai.Client. Gives the answers in turn and remembers the requests."""
+
+    def __init__(self, *answers):
+        self.models = self
+        self.answers = list(answers)
         self.requests = []
-        self.message = SimpleNamespace(
-            parsed_output=report,
-            stop_reason=stop_reason,
-            model=extract.MODEL,
-            usage=SimpleNamespace(input_tokens=50_000, output_tokens=5_000),
-        )
 
-    def stream(self, **request):
+    def generate_content(self, **request):
         self.requests.append(request)
-        return self
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return reply(answer.model_dump_json()) if isinstance(answer, Report) else answer
 
-    def __enter__(self):
-        return self
 
-    def __exit__(self, *error):
-        return False
+FIRST, SECOND = extract.MODELS
 
-    def get_final_message(self):
-        return self.message
+
+def test_the_report_comes_from_the_first_model():
+    gemini = FakeGemini(answer())
+    assert extract.ask_gemini(PDF, gemini) == (answer(), FIRST)
+    assert gemini.requests[0]["contents"][0].inline_data.data == PDF
+
+
+@pytest.mark.parametrize("code", [429, 503])
+def test_the_second_model_steps_in_when_the_first_is_used_up_or_busy(code):
+    gemini = FakeGemini(problem(code), answer())
+    assert extract.ask_gemini(PDF, gemini) == (answer(), SECOND)
+    assert [request["model"] for request in gemini.requests] == [FIRST, SECOND]
+
+
+def test_it_stops_when_both_free_limits_are_used_up():
+    with pytest.raises(extract.LimitReached):
+        extract.ask_gemini(PDF, FakeGemini(problem(429), problem(429)))
+
+
+def test_a_bad_key_is_not_tried_twice():
+    gemini = FakeGemini(problem(400), answer())
+    with pytest.raises(errors.APIError):
+        extract.ask_gemini(PDF, gemini)
+    assert len(gemini.requests) == 1
 
 
 def test_a_refused_or_cut_off_answer_is_never_used():
-    for reason in ("refusal", "max_tokens", "schema_enforcement_failed"):
+    whole = answer().model_dump_json()
+    for reason in ("MAX_TOKENS", "SAFETY", "RECITATION"):
         with pytest.raises(ReportError, match=reason):
-            extract.ask_claude(PDF, FakeClaude(answer(), reason))
+            extract.ask_gemini(PDF, FakeGemini(reply(whole, reason)))
+    with pytest.raises(ReportError, match="right form"):
+        extract.ask_gemini(PDF, FakeGemini(reply(whole[:100])))
+    with pytest.raises(ReportError, match="refused"):
+        extract.ask_gemini(PDF, FakeGemini(types.GenerateContentResponse(candidates=[])))
 
 
 @pytest.mark.parametrize(
@@ -219,7 +258,7 @@ def test_tickers_are_written_our_way(written, ours):
 
 def test_findings_keep_their_quote_and_page():
     rows = read.findings(answer())
-    assert [row[0] for row in rows] == ["rating", "date", "target", "price", "projection", "reason"]
+    assert [row[0] for row in rows] == ["rating", "date", "target", "price", "projection", "thesis", "risk"]
     assert rows[2] == (
         "target",
         "Price target",
