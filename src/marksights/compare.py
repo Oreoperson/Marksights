@@ -166,6 +166,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Compare analyst reports with the model.")
     parser.add_argument("tickers", nargs="*", type=str.upper)
     args = parser.parse_args()
+    sys.stdout.reconfigure(errors="replace")  # stars, when Windows saves the output to a file
 
     with psycopg.connect(get_settings().database_url) as conn:
         apply_schema(conn)

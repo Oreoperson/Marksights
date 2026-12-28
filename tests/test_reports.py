@@ -139,6 +139,49 @@ def test_a_date_must_match_its_quote(pages):
     assert report.published is None
 
 
+@pytest.mark.parametrize(
+    ("date", "quote", "kept"),
+    [
+        ("2025-06-30", "Date: June 2025", True),
+        ("2025-06-01", "Date: June 2025", False),  # the report never says the 1st
+        ("2025-07-31", "Date: June 2025", False),
+        ("2025-06-30", "Date: 18 June 2025", False),
+    ],
+)
+def test_a_month_without_a_day_means_its_last_day(date, quote, kept):
+    published = {"date": date, "source": source(quote)}
+    report, _ = extract.confirm(answer(published=published), [quote])
+    assert bool(report.published) == kept
+
+
+STARS = [
+    "Morningstar Equity Analyst Report on Acme Inc",
+    "ACME QQQ20 Feb 2025 23:01, UTC",
+    "BOLT Q 20 Feb 2025 23:01, UTC",
+    *["Cash flow grew in Q4 2024 and should grow again in Q1 2025."] * 4,
+]
+
+
+@pytest.mark.parametrize(
+    ("stars", "call", "quote", "kept"),
+    [
+        ("★★★", "Hold", "ACME ★★★ 20 Feb 2025", True),
+        ("★★★", "Hold", "ACME ★★★", True),
+        ("★★★", "Hold", "ACME QQQ20 Feb 2025", True),  # the PDF's own letters
+        ("★", "Sell", "BOLT ★ 20 Feb 2025", True),
+        ("★★★", "Buy", "ACME ★★★ 20 Feb 2025", False),  # three stars is a Hold
+        ("★★★★", "Buy", "ACME ★★★★ 20 Feb 2025", False),  # not what is printed
+        ("★★★★", "Buy", "ACME ★★★ 20 Feb 2025", False),
+    ],
+)
+def test_star_ratings_are_counted(stars, call, quote, kept):
+    pages = extract.read_pages(make_pdf(STARS))
+    rating = {"as_written": stars, "call": call, "source": source(quote)}
+    report, _ = extract.confirm(answer(rating=rating), pages)
+    assert bool(report.rating) == kept
+    assert "Q4 2024" in pages[0]
+
+
 def test_a_wrong_page_number_is_corrected(pages):
     quote = Source(quote="Revenue (USD m) 10,400 11,250 12,300", page=1)
     assert extract.find_quote(quote, pages) == 2
@@ -176,7 +219,7 @@ def test_numbers_are_matched_whole_and_with_their_sign(value, quote, expected):
 def test_unreadable_files_say_why():
     with pytest.raises(ReportError, match="not a readable PDF"):
         extract.read_pages(b"this is a web page, not a PDF")
-    with pytest.raises(ReportError, match="only pictures"):
+    with pytest.raises(ReportError, match="pictures without text"):
         extract.read_pages(make_pdf([]))
     with pytest.raises(ReportError, match="protected"):
         extract.read_pages(make_pdf(COVER, password="secret"))

@@ -148,6 +148,7 @@ def main() -> int:
     parser.add_argument("files", nargs="*", type=Path, help=f"default: every PDF in {FOLDER}")
     parser.add_argument("--again", action="store_true", help="repeat files that were read before")
     args = parser.parse_args()
+    sys.stdout.reconfigure(errors="replace")  # stars, when Windows saves the output to a file
 
     files = args.files or sorted(p for p in FOLDER.glob("*") if p.suffix.lower() == ".pdf")
     if not files:
