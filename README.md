@@ -62,6 +62,20 @@ python -m marksights.reports.read
 
 Claude reads the PDF and returns the rating, price target, projections, reasons and risks, each with the words it came from. Every quote is looked up in the PDF's own text, and findings that are not there are thrown away. The PDF is sent to the Claude API, which is paid; each run prints what it cost.
 
+## Comparing it with the model
+
+```bash
+python -m marksights.compare
+```
+
+| Report and model | Verdict |
+| --- | --- |
+| The same call | Supports |
+| Buy against Sell | Contradicts |
+| One step apart, or the model has no clear view | Neutral |
+
+It also shows how often the share has moved as far as the price target needs in the time left. A report whose period has ended is not compared.
+
 ## Data sources (free and legal)
 
 | Need | Source | Free tier limit |

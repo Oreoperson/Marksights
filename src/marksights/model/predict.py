@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from dataclasses import dataclass
 
 import joblib
 import numpy as np
@@ -56,43 +57,78 @@ def describe(name: str, value: float, x: float) -> str:
     return f"higher than {x + 0.5:.0%} of the index"
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="The model's verdict on S&P 500 companies.")
-    parser.add_argument("tickers", nargs="+", type=str.upper)
-    args = parser.parse_args()
+@dataclass
+class View:
+    """What the model thinks of every current S&P 500 member on one day."""
 
+    date: pd.Timestamp  # of the last prices used
+    tested: str  # how well the model did in testing, in one sentence
+    panel: pd.DataFrame  # ticker and the raw features
+    inputs: pd.DataFrame  # what the model saw
+    probabilities: np.ndarray  # Sell, Hold, Buy
+    pushes: pd.DataFrame
+
+    def row(self, ticker: str) -> int | None:
+        found = self.panel.index[self.panel["ticker"] == ticker]
+        return None if found.empty else found[0]
+
+    def drivers(self, row: int, count: int = 6) -> list[tuple[str, float, str]]:
+        """The features that mattered most: description, push, and the company's value."""
+        strongest = self.pushes.loc[row].sort_values(key=abs, ascending=False).head(count)
+        return [
+            (FEATURES[n], push, describe(n, self.panel.at[row, n], self.inputs.at[row, n]))
+            for n, push in strongest.items()
+        ]
+
+
+def look() -> View:
+    """Ask the saved model about today. Raises LookupError if there is no usable model."""
     if not (OUTPUT / "model.joblib").exists():
-        print("No model yet. Run: python -m marksights.model.train")
-        return 1
+        raise LookupError("No model yet. Run: python -m marksights.model.train")
     saved = joblib.load(OUTPUT / "model.joblib")
     if saved["features"] != INPUTS:
-        print("The features changed since training. Run: python -m marksights.model.train")
-        return 1
+        raise LookupError("The features changed. Run: python -m marksights.model.train")
 
     with dataset.connect_as_model() as conn:
         tables = dataset.load_tables(conn)
     market = tables.prices.loc[tables.prices["ticker"] == dataset.MARKET, "trade_date"]
-    today = market.max()
-    panel = dataset.build_panel(tables, [today])
+    panel = dataset.build_panel(tables, [market.max()])
     X = dataset.model_input(panel)[INPUTS]
-    probabilities = saved["model"].predict_proba(X)
-    pushes = drivers(saved["model"].model, X)
+    return View(
+        date=market.max(),
+        tested=json.loads((OUTPUT / "backtest.json").read_text())["summary"],
+        panel=panel,
+        inputs=X,
+        probabilities=saved["model"].predict_proba(X),
+        pushes=drivers(saved["model"].model, X),
+    )
 
-    print(f"Using prices up to {today:%d %B %Y}")
-    print("In testing: " + json.loads((OUTPUT / "backtest.json").read_text())["summary"])
+
+def show_drivers(view: View, row: int) -> None:
+    for name, push, detail in view.drivers(row):
+        print(f"  {'Buy ' if push > 0 else 'Sell'} {abs(push):.2f}  {name} ({detail})")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="The model's verdict on S&P 500 companies.")
+    parser.add_argument("tickers", nargs="+", type=str.upper)
+    args = parser.parse_args()
+    try:
+        view = look()
+    except LookupError as error:
+        print(error)
+        return 1
+
+    print(f"Using prices up to {view.date:%d %B %Y}")
+    print("In testing: " + view.tested)
     for ticker in args.tickers:
-        row = panel.index[panel["ticker"] == ticker]
-        if row.empty:
+        i = view.row(ticker)
+        if i is None:
             print(f"\n{ticker}: not in the S&P 500 today, or no recent price")
             continue
-        i = row[0]
-        sell, hold, buy = probabilities[i]
-        print(f"\n{ticker}: {verdict(probabilities[i])}   (Buy {buy:.0%}, Hold {hold:.0%}, Sell {sell:.0%})")
-        strongest = pushes.loc[i].sort_values(key=abs, ascending=False).head(6)
-        for name, push in strongest.items():
-            towards = "Buy " if push > 0 else "Sell"
-            detail = describe(name, panel.at[i, name], X.at[i, name])
-            print(f"  {towards} {abs(push):.2f}  {FEATURES[name]} ({detail})")
+        sell, hold, buy = p = view.probabilities[i]
+        print(f"\n{ticker}: {verdict(p)}   (Buy {buy:.0%}, Hold {hold:.0%}, Sell {sell:.0%})")
+        show_drivers(view, i)
     return 0
 
 
