@@ -292,8 +292,8 @@ def test_comparison_undoes_a_split_after_the_report(conn, capsys):
         prices.parse_actions(bars([80.0] * 50, first="2026-10-01", splits=split), "ACME"), conn
     )
     store_report(conn, D(2026, 10, 5))
-    panel = pd.DataFrame({"ticker": ["ACME"]})
-    chances = np.array([[0.6, 0.3, 0.1]])
+    panel = pd.DataFrame({"ticker": ["ACME", "B", "C", "D"]})
+    chances = np.array([[0.6, 0.3, 0.1], *[[0.3, 0.4, 0.3]] * 3])  # ACME comes last
     view = predict.View(pd.Timestamp("2026-12-09"), "", panel, panel, chances, panel)
     view.drivers = lambda row: [("Volatility", -0.2, "high")]
 

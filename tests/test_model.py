@@ -185,13 +185,13 @@ def results():
 def test_model_finds_a_real_pattern(results):
     assert results[0.25].loc[("lightgbm", "all"), "rank_ic"] > 0.3
     assert results[0.25].loc[("simple", "all"), "rank_ic"] > 0.3
-    assert "beat" in train.verdict_on(results[0.25].reset_index())
+    assert results[0.25].loc[("lightgbm", "all"), "gap"] > 0.05
 
 
 def test_model_finds_nothing_in_pure_luck(results):
     """If this scores well, the test itself is leaking the answers."""
     assert abs(results[0.0].loc[("lightgbm", "all"), "rank_ic"]) < 0.15
-    assert "don't trust" in train.verdict_on(results[0.0].reset_index())
+    assert "could be luck" in train.verdict_on(results[0.0].reset_index())
 
 
 def test_drivers_add_up_to_the_difference_between_buy_and_sell(panel):
@@ -234,18 +234,46 @@ def test_mixing_keeps_the_ranking_and_practises_on_the_past(monkeypatch):
     assert ranks[0].corr(ranks[1], method="spearman") > 0.999
 
 
-def test_verdict_needs_a_clear_lead():
-    assert predict.verdict(np.array([0.36, 0.30, 0.34])) == predict.NO_VIEW
-    assert predict.verdict(np.array([0.28, 0.43, 0.29])) == "Hold"
-    assert predict.verdict(np.array([0.20, 0.30, 0.50])) == "Buy"
+def test_every_company_gets_a_place_and_a_call():
+    # Nobody has a big lead here, and still the model has to choose.
+    buy = np.linspace(0.30, 0.36, 10)
+    probabilities = np.column_stack([0.66 - buy, np.full(10, 0.34), buy])
+    calls = [models.call(place) for place in models.places(probabilities)]
+    assert calls == ["Sell"] * 3 + ["Hold"] * 4 + ["Buy"] * 3
 
 
-def test_summary_admits_when_the_ranking_could_be_luck():
+def test_a_model_without_an_opinion_only_says_hold():
+    same = np.tile([0.36, 0.34, 0.30], (10, 1))
+    assert {models.call(place) for place in models.places(same)} == {"Hold"}
+
+
+def test_score_measures_what_the_calls_returned():
+    buy = np.linspace(0.30, 0.36, 10)
+    predictions = pd.DataFrame(
+        {
+            "date": pd.Timestamp("2020-01-31"),
+            "label": [0, 1, 2, 0, 1, 2, 0, 1, 2, 0],
+            "relative_return": [-0.3, -0.2, -0.1, 0, 0, 0, 0, 0.1, 0.2, 0.6],
+            "p_sell": 0.66 - buy,
+            "p_hold": 0.34,
+            "p_buy": buy,
+        }
+    )
+    found = train.score(predictions)
+    assert found["buys"] == pytest.approx(0.3)
+    assert found["sells"] == pytest.approx(-0.2)
+    assert found["gap"] == pytest.approx(0.5)
+
+
+@pytest.mark.parametrize(
+    ("gaps", "expected"),
+    [((0.10, -0.08), "could be luck"), ((0.10, 0.09), "more than luck explains")],
+)
+def test_summary_says_whether_it_could_be_luck(gaps, expected):
     rows = [
-        (model, year, loss, ic)
-        for model, loss in (("base rates", 1.10), ("simple", 1.11), ("lightgbm", 1.09))
-        for year, ic in (("2019", 0.1), ("2020", -0.1), ("all", 0.0))
+        (model, year, loss, gap)
+        for model, loss in (("base rates", 1.10), ("lightgbm", 1.09))
+        for year, gap in (("2019", gaps[0]), ("2020", gaps[1]), ("all", 0.0))
     ]
-    results = pd.DataFrame(rows, columns=["model", "year", "log_loss", "rank_ic"])
-    summary = train.verdict_on(results)
-    assert "beat both baselines" in summary and "has not shown" in summary
+    results = pd.DataFrame(rows, columns=["model", "year", "log_loss", "gap"])
+    assert expected in train.verdict_on(results)

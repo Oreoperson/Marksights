@@ -22,11 +22,12 @@ from pathlib import Path
 import joblib
 import numpy as np
 import pandas as pd
+from scipy.stats import spearmanr
 from sklearn.metrics import log_loss
 
 from marksights.model import dataset
 from marksights.model.features import FEATURES, STOCK_FEATURES
-from marksights.model.models import EMBARGO, BaseRates, Simple, Trees
+from marksights.model.models import EMBARGO, BaseRates, Simple, Trees, call, places
 
 TEST_YEARS = range(2019, 2025)
 HOLDOUT_YEAR = 2025
@@ -69,21 +70,25 @@ def score(predictions: pd.DataFrame) -> dict[str, float]:
     log_loss: lower is better. Punishes confident mistakes.
     rank_ic:  did higher scores go with higher returns? Average monthly rank
               correlation. 0 is luck, and 0.05 is already good for stocks.
-    spread:   average 12-month return of the top fifth minus the bottom fifth.
+    buys, sells: what the companies it called Buy and Sell returned over 12 months,
+              compared with their sector. gap is the difference.
     """
-    outlook = predictions["p_buy"] - predictions["p_sell"]
-    monthly_ic, monthly_spread = [], []
-    for _, month in predictions.assign(outlook=outlook).groupby("date"):
-        if month["outlook"].nunique() < 5:
+    monthly = []
+    for _, month in predictions.groupby("date"):
+        place = places(month[PROBABILITIES])
+        if len(np.unique(place)) < 5:
             continue
-        monthly_ic.append(month["outlook"].corr(month["relative_return"], method="spearman"))
-        place = month["outlook"].rank(pct=True)
-        returns = month["relative_return"]
-        monthly_spread.append(returns[place > 0.8].mean() - returns[place <= 0.2].mean())
+        returns = month["relative_return"].to_numpy()
+        calls = np.array([call(p) for p in place])
+        buys, sells = returns[calls == "Buy"].mean(), returns[calls == "Sell"].mean()
+        monthly.append((spearmanr(place, returns).statistic, buys, sells, buys - sells))
+    rank_ic, buys, sells, gap = np.mean(monthly, axis=0) if monthly else np.zeros(4)
     return {
         "log_loss": log_loss(predictions["label"], predictions[PROBABILITIES], labels=[0, 1, 2]),
-        "rank_ic": float(np.mean(monthly_ic)) if monthly_ic else 0.0,
-        "spread": float(np.mean(monthly_spread)) if monthly_spread else 0.0,
+        "rank_ic": float(rank_ic),
+        "buys": float(buys),
+        "sells": float(sells),
+        "gap": float(gap),
     }
 
 
@@ -99,35 +104,34 @@ def backtest(panel: pd.DataFrame, X: pd.DataFrame, years) -> pd.DataFrame:
 
 
 def verdict_on(results: pd.DataFrame) -> str:
-    """An honest summary of whether LightGBM earned its place."""
-    total = results[results["year"] == "all"].set_index("model")
+    """How far LightGBM's calls can be trusted, in words that fit on the page."""
+    total = results[results["year"] == "all"].set_index("model")["log_loss"]
     yearly = results[(results["model"] == "lightgbm") & (results["year"] != "all")]
-    trees, simple, base = (total.loc[m] for m in ("lightgbm", "simple", "base rates"))
-    good_years = f"{(yearly['rank_ic'] > 0).sum()} of {len(yearly)} years"
+    gaps = 100 * yearly["gap"]
+    gap = gaps.mean()
     # How far the average could be off by luck, judging by how much the years differ.
-    margin = 2 * yearly["rank_ic"].std() / len(yearly) ** 0.5
-    average = yearly["rank_ic"].mean()
-    score_text = f"rank IC {average:.3f}, give or take {margin:.3f}, above 0 in {good_years}"
-    if average > margin:
-        ranking = f"It can tell stronger stocks from weaker ones ({score_text})."
+    margin = 2 * gaps.std() / len(gaps) ** 0.5
+    text = (
+        f"In {yearly['year'].min()} to {yearly['year'].max()}, its Buys returned"
+        f" {abs(gap):.1f} points {'more' if gap >= 0 else 'less'} than its Sells over"
+        f" 12 months, give or take {margin:.1f}, and did better in"
+        f" {(gaps > 0).sum()} of {len(gaps)} years."
+    )
+    if gap > margin:
+        text += " That is more than luck explains."
     else:
-        ranking = f"It has not shown that it can tell winners from losers ({score_text})."
-    if trees["log_loss"] >= base["log_loss"]:
-        return (
-            "The model's probabilities are no better than always quoting past averages,"
-            f" so don't trust its verdicts yet. {ranking}"
-        )
-    if trees["log_loss"] >= simple["log_loss"]:
-        return f"The model beats past averages, but the simple one does as well. {ranking}"
-    return f"The model's probabilities beat both baselines. {ranking}"
+        text += " That could be luck, so treat its calls as a weak hint."
+    if total["lightgbm"] >= total["base rates"]:
+        text += " Its probabilities are no better than past averages."
+    return text
 
 
 def print_results(results: pd.DataFrame) -> None:
-    print(f"\n{'model':<14}{'year':>6}{'log loss':>11}{'rank IC':>10}{'top-bottom':>12}")
+    print(f"\n{'model':<14}{'year':>6}{'log loss':>11}{'rank IC':>10}{'Buys':>8}{'Sells':>8}{'gap':>8}")
     for row in results.itertuples(index=False):
         print(
             f"{row.model:<14}{row.year:>6}{row.log_loss:>11.4f}"
-            f"{row.rank_ic:>10.3f}{row.spread:>12.1%}"
+            f"{row.rank_ic:>10.3f}{row.buys:>8.1%}{row.sells:>8.1%}{row.gap:>8.1%}"
         )
 
 

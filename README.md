@@ -50,7 +50,7 @@ flowchart LR
     DISPLAY --> UI
 ```
 
-The verdict is **supports**, **neutral** or **contradicts**, with Buy/Hold/Sell probabilities and the factors that drove it (SHAP).
+The verdict is **supports**, **neutral** or **contradicts**, with the company's rank in the index and the factors that set it apart (SHAP). The top 30% of the index are Buys and the bottom 30% are Sells.
 
 ## Reading a report
 
@@ -76,7 +76,7 @@ python -m marksights.compare
 | --- | --- |
 | The same call | Supports |
 | Buy against Sell | Contradicts |
-| One step apart, or the model has no clear view | Neutral |
+| One step apart | Neutral |
 
 It also shows how often the share has moved as far as the price target needs in the time left. A report whose period has ended is not compared.
 

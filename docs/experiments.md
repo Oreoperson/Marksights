@@ -38,5 +38,11 @@ losers. Its edge seems to come from knowing which companies are likely to move a
 either way. Companies that left the index and have no prices may also flatter it.
 
 **Decision:** stop changing the model for now. Trying more versions on the same six
-years would mostly find luck. The verdict says "No clear view" unless one outcome leads
-by 10 points.
+years would mostly find luck.
+
+**New rule for the verdict, 2026-12-28:** the top 30% of the index are Buys and the bottom
+30% are Sells. Before, one outcome had to lead by 10 points, and with real data that almost
+never happened, so nearly every company got "No clear view". The model itself is unchanged.
+The cut-offs were chosen before seeing any result, and they are not to be tuned. Training now
+prints what the Buys and Sells returned in each test year. A call for every company doesn't
+mean a better model: if the gap between Buys and Sells could be luck, the page says so.

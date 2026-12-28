@@ -28,7 +28,7 @@ PRICE_FEATURES = {
     "vol_12m": "Volatility over 12 months",
     "beta": "Beta: how strongly it moves with the market",
     "from_high": "Distance below its 12-month high",
-    "turnover": "Dollar volume traded per day (log)",
+    "turnover": "Dollar volume traded per day",
 }
 
 
@@ -189,7 +189,7 @@ def company_snapshots(facts: pd.DataFrame) -> pd.DataFrame:
 
 
 ACCOUNT_FEATURES = {
-    "size": "Market value (log)",
+    "size": "Market value",
     "earnings_yield": "Profit compared with market value",
     "book_yield": "Book value compared with market value",
     "sales_yield": "Sales compared with market value",
