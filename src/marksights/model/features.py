@@ -287,3 +287,7 @@ def macro_features(known: pd.DataFrame, when: pd.Timestamp) -> dict[str, float]:
 
 STOCK_FEATURES = PRICE_FEATURES | ACCOUNT_FEATURES
 FEATURES = STOCK_FEATURES | MACRO_FEATURES
+
+# The same company features, but ranked among companies in the same sector.
+IN_SECTOR = "_in_sector"
+SECTOR_FEATURES = {name + IN_SECTOR: text for name, text in STOCK_FEATURES.items()}

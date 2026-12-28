@@ -47,7 +47,7 @@ def test_missing_facts_become_null_not_nan():
     facts = {"size": [np.log(5e10)], "earnings_yield": [-0.02], "sales_growth": [np.nan]}
     panel = pd.DataFrame({"ticker": ["AAA"], "operating_margin": [0.2]} | facts)
     chances = np.array([[0.2, 0.3, 0.5]])
-    view = predict.View(pd.Timestamp("2026-12-24"), "fine", panel, panel, chances, panel)
+    view = predict.View(pd.Timestamp("2026-12-24"), "fine", panel, panel, chances, chances[:, 2] - chances[:, 0], panel)
     view.drivers = lambda row: [("Beta", np.float64(0.2), "high")]
     model = web.describe_model(view, 0)
     json.dumps(model, allow_nan=False)

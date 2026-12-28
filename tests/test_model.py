@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 
 from marksights.ingest import universe
-from marksights.model import dataset, features, models, predict, sectors, train
+from marksights.model import dataset, features, models, sectors, train
 
 D = dt.date
 
@@ -185,33 +185,95 @@ def results():
 def test_model_finds_a_real_pattern(results):
     assert results[0.25].loc[("lightgbm", "all"), "rank_ic"] > 0.3
     assert results[0.25].loc[("simple", "all"), "rank_ic"] > 0.3
+    assert results[0.25].loc[("ranker", "all"), "rank_ic"] > 0.3
     assert results[0.25].loc[("lightgbm", "all"), "gap"] > 0.05
+
+
+def test_probabilities_are_not_overconfident(results):
+    """Worse than past averages would mean it is far too sure of itself."""
+    losses = results[0.25]["log_loss"]
+    assert losses["ranker", "all"] < losses["base rates", "all"] + 0.01
 
 
 def test_model_finds_nothing_in_pure_luck(results):
     """If this scores well, the test itself is leaking the answers."""
     assert abs(results[0.0].loc[("lightgbm", "all"), "rank_ic"]) < 0.15
+    assert abs(results[0.0].loc[("ranker", "all"), "rank_ic"]) < 0.15
     assert "could be luck" in train.verdict_on(results[0.0].reset_index())
 
 
-def test_drivers_add_up_to_the_difference_between_buy_and_sell(panel):
-    X = dataset.model_input(panel)
-    known = panel["label"].notna()
-    model = models.boosted_trees().fit(X[known], panel.loc[known, "label"])
-    pushes = predict.drivers(model, X.head(5))
-    raw = np.asarray(model.predict_proba(X.head(5), raw_score=True))
-    everything = np.asarray(model.predict_proba(X.head(5), pred_contrib=True)).reshape(5, 3, -1)
-    constant = everything[:, dataset.BUY, -1] - everything[:, dataset.SELL, -1]
-    np.testing.assert_allclose(
-        pushes.sum(axis=1) + constant, raw[:, dataset.BUY] - raw[:, dataset.SELL], atol=1e-6
+@pytest.fixture(scope="module")
+def fitted(panel):
+    """Both models that can be put in use, trained on the same rows."""
+    X, known = dataset.model_input(panel), panel["label"].notna()
+    out = {}
+    for name in ("lightgbm", "ranker"):
+        make_model, inputs = train.MODELS[name]
+        model = make_model().fit(
+            X.loc[known, inputs], panel.loc[known, "label"], panel.loc[known, train.KNOWN_LATER]
+        )
+        out[name] = model, X[inputs].tail(29)
+    return out
+
+
+def test_pushes_add_up_to_the_difference_between_buy_and_sell(fitted):
+    model, X = fitted["lightgbm"]
+    raw = np.asarray(model.model.predict_proba(X, raw_score=True))
+    rest = raw[:, dataset.BUY] - raw[:, dataset.SELL] - model.pushes(X).sum(axis=1)
+    np.testing.assert_allclose(rest, rest.iloc[0], atol=1e-6)
+
+
+def test_pushes_of_the_ranker_add_up_to_its_score(fitted):
+    model, X = fitted["ranker"]
+    rest = model.score(X) - model.pushes(X).sum(axis=1)
+    np.testing.assert_allclose(rest, rest.iloc[0], atol=1e-6)
+
+
+def test_a_higher_score_never_means_a_lower_chance_of_a_buy(fitted):
+    model, X = fitted["ranker"]
+    X = X.assign(vol_12m=0.0)  # equally volatile, so only the score differs
+    model.lean = 1.0
+    probabilities = model.predict_proba(X)
+    order = np.argsort(model.score(X))
+    np.testing.assert_allclose(probabilities.sum(axis=1), 1)
+    assert (np.diff(probabilities[order, dataset.BUY]) >= 0).all()
+    assert (np.diff(probabilities[order, dataset.SELL]) <= 0).all()
+
+
+def test_the_ranker_never_practises_on_rows_it_learned_from(monkeypatch):
+    panel = dataset.build_panel(fake_market.make(end="2020-12-31"))
+    X, known = dataset.model_input(panel)[train.SECTOR_INPUTS], panel["label"].notna()
+    learned = []
+    real = models.Ranker._learn
+    monkeypatch.setattr(
+        models.Ranker, "_learn", lambda self, X, y, when: (learned.append(when), real(self, X, y, when))[1]
     )
+    models.Ranker().fit(X[known], panel.loc[known, "label"], panel.loc[known, train.KNOWN_LATER])
+    trial, everything = learned
+    _, new = models.practice_split(everything)
+    assert trial["label_known"].max() < everything.loc[new, "date"].min() - models.EMBARGO
+
+
+def test_sector_ranks_compare_a_company_with_its_own_sector():
+    names = list(features.STOCK_FEATURES)
+    panel = pd.DataFrame(
+        {
+            "date": pd.Timestamp("2020-01-31"),
+            "etf": ["XLF", "XLF", "XLK", "XLK"],
+            **{name: [0.90, 0.95, 0.10, 0.20] for name in names},
+            **dict.fromkeys(features.MACRO_FEATURES, 1.0),
+        }
+    )
+    found = dataset.model_input(panel)
+    assert list(found["debt_ratio"]) == [0.25, 0.5, -0.25, 0.0]
+    assert list(found["debt_ratio_in_sector"]) == [0.0, 0.5, 0.0, 0.5]
 
 
 def test_mixing_keeps_the_ranking_and_practises_on_the_past(monkeypatch):
     panel = dataset.build_panel(fake_market.make(end="2020-12-31"))
     X = dataset.model_input(panel)[train.INPUTS]
     known = panel["label"].notna()
-    when = panel.loc[known, ["date", "label_known"]]
+    when = panel.loc[known, train.KNOWN_LATER]
     seen = []
     real = models.boosted_trees
 
@@ -237,14 +299,12 @@ def test_mixing_keeps_the_ranking_and_practises_on_the_past(monkeypatch):
 def test_every_company_gets_a_place_and_a_call():
     # Nobody has a big lead here, and still the model has to choose.
     buy = np.linspace(0.30, 0.36, 10)
-    probabilities = np.column_stack([0.66 - buy, np.full(10, 0.34), buy])
-    calls = [models.call(place) for place in models.places(probabilities)]
+    calls = [models.call(place) for place in models.places(buy)]
     assert calls == ["Sell"] * 3 + ["Hold"] * 4 + ["Buy"] * 3
 
 
 def test_a_model_without_an_opinion_only_says_hold():
-    same = np.tile([0.36, 0.34, 0.30], (10, 1))
-    assert {models.call(place) for place in models.places(same)} == {"Hold"}
+    assert {models.call(place) for place in models.places(np.zeros(10))} == {"Hold"}
 
 
 def test_score_measures_what_the_calls_returned():
@@ -257,6 +317,7 @@ def test_score_measures_what_the_calls_returned():
             "p_sell": 0.66 - buy,
             "p_hold": 0.34,
             "p_buy": buy,
+            "score": buy,
         }
     )
     found = train.score(predictions)

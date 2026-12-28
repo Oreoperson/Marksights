@@ -17,20 +17,11 @@ import numpy as np
 import pandas as pd
 
 from marksights.model import dataset
-from marksights.model.features import FEATURES, MACRO_FEATURES
+from marksights.model.features import FEATURES, IN_SECTOR, MACRO_FEATURES, SECTOR_FEATURES
 from marksights.model.models import call, places
-from marksights.model.train import INPUTS, OUTPUT
+from marksights.model.train import IN_USE, MODELS, OUTPUT
 
-
-def drivers(model, X: pd.DataFrame) -> pd.DataFrame:
-    """How much each feature pushed each row towards Buy (+) or Sell (-).
-
-    These are SHAP values, which LightGBM can calculate itself. For each class
-    it returns one number per feature plus a constant.
-    """
-    parts = np.asarray(model.predict_proba(X, pred_contrib=True))
-    parts = parts.reshape(len(X), 3, len(X.columns) + 1)[:, :, :-1]
-    return pd.DataFrame(parts[:, dataset.BUY] - parts[:, dataset.SELL], X.index, X.columns)
+NAMES = FEATURES | SECTOR_FEATURES
 
 
 def describe(name: str, value: float, x: float) -> str:
@@ -39,7 +30,8 @@ def describe(name: str, value: float, x: float) -> str:
         return "not reported"
     if name in MACRO_FEATURES:
         return f"{value:.3g} for everyone, but it affects some companies more"
-    return f"higher than {x + 0.5:.0%} of the index"
+    peers = "its sector" if name in SECTOR_FEATURES else "the index"
+    return f"higher than {x + 0.5:.0%} of {peers}"
 
 
 @dataclass
@@ -51,10 +43,11 @@ class View:
     panel: pd.DataFrame  # ticker and the raw features
     inputs: pd.DataFrame  # what the model saw
     probabilities: np.ndarray  # Sell, Hold, Buy
+    scores: np.ndarray  # higher means the model likes it more
     pushes: pd.DataFrame  # towards Buy (+) or Sell (-), compared with the average company
 
     def __post_init__(self):
-        self.places = places(self.probabilities)
+        self.places = places(self.scores)
 
     def row(self, ticker: str) -> int | None:
         found = self.panel.index[self.panel["ticker"] == ticker]
@@ -71,7 +64,11 @@ class View:
         """The features that mattered most: description, push, and the company's value."""
         strongest = self.pushes.loc[row].sort_values(key=abs, ascending=False).head(count)
         return [
-            (FEATURES[n], push, describe(n, self.panel.at[row, n], self.inputs.at[row, n]))
+            (
+                NAMES[n],
+                push,
+                describe(n, self.panel.at[row, n.removesuffix(IN_SECTOR)], self.inputs.at[row, n]),
+            )
             for n, push in strongest.items()
         ]
 
@@ -81,21 +78,23 @@ def look() -> View:
     if not (OUTPUT / "model.joblib").exists():
         raise LookupError("No model yet. Run: python -m marksights.model.train")
     saved = joblib.load(OUTPUT / "model.joblib")
-    if saved["features"] != INPUTS:
-        raise LookupError("The features changed. Run: python -m marksights.model.train")
+    inputs = MODELS[IN_USE][1]
+    if saved.get("name") != IN_USE or saved["features"] != inputs:
+        raise LookupError("The model changed. Run: python -m marksights.model.train")
 
     with dataset.connect_as_model() as conn:
         tables = dataset.load_tables(conn)
     market = tables.prices.loc[tables.prices["ticker"] == dataset.MARKET, "trade_date"]
     panel = dataset.build_panel(tables, [market.max()])
-    X = dataset.model_input(panel)[INPUTS]
-    pushes = drivers(saved["model"].model, X)
+    X = dataset.model_input(panel)[inputs]
+    pushes = saved["model"].pushes(X)
     return View(
         date=market.max(),
         tested=json.loads((OUTPUT / "backtest.json").read_text())["summary"],
         panel=panel,
         inputs=X,
         probabilities=saved["model"].predict_proba(X),
+        scores=saved["model"].score(X),
         # Something that pushes every company the same way says nothing about the ranking.
         pushes=pushes - pushes.mean(),
     )

@@ -294,7 +294,7 @@ def test_comparison_undoes_a_split_after_the_report(conn, capsys):
     store_report(conn, D(2026, 10, 5))
     panel = pd.DataFrame({"ticker": ["ACME", "B", "C", "D"]})
     chances = np.array([[0.6, 0.3, 0.1], *[[0.3, 0.4, 0.3]] * 3])  # ACME comes last
-    view = predict.View(pd.Timestamp("2026-12-09"), "", panel, panel, chances, panel)
+    view = predict.View(pd.Timestamp("2026-12-09"), "", panel, panel, chances, chances[:, 2] - chances[:, 0], panel)
     view.drivers = lambda row: [("Volatility", -0.2, "high")]
 
     report = compare.load_reports(conn, [])[0]
@@ -318,7 +318,7 @@ def test_terminal_shows_reports_before_and_after_the_model_answers(conn, databas
     panel = pd.DataFrame({"ticker": ["ACME"], "size": 24.0, "earnings_yield": 0.05,
                           "sales_growth": 0.1, "operating_margin": 0.2})  # fmt: skip
     chances = np.array([[0.1, 0.3, 0.6]])
-    view = predict.View(pd.Timestamp("2024-01-03"), "", panel, panel, chances, panel)
+    view = predict.View(pd.Timestamp("2024-01-03"), "", panel, panel, chances, chances[:, 2] - chances[:, 0], panel)
     view.drivers = lambda row: []
     may_answer = threading.Event()
     monkeypatch.setattr(predict, "look", lambda: may_answer.wait(10) and view)
