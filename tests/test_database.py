@@ -9,6 +9,7 @@ import os
 import threading
 import time
 import uuid
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -16,11 +17,12 @@ import psycopg
 import pytest
 from psycopg import conninfo
 from starlette.testclient import TestClient
+from test_insiders import QUARTER, form_xml
 from test_reports import PDF, FakeGemini, answer, source
 
 from marksights import compare
 from marksights.db.apply import apply_schema
-from marksights.ingest import edgar, load_prices, news, prices, refresh, universe
+from marksights.ingest import edgar, insiders, load_prices, news, prices, refresh, universe
 from marksights.model import dataset, predict
 from marksights.reports import read
 from marksights.web import app as web
@@ -48,6 +50,7 @@ def conn(database):
     with psycopg.connect(database) as connection:
         apply_schema(connection)
         tables = "prices_daily, corporate_actions, fundamentals, filings, companies, news"
+        tables += ", insider_filings, insider_trades, insider_loads"
         connection.execute(f"TRUNCATE {', '.join('market.' + t for t in tables.split(', '))}")
         connection.execute("TRUNCATE analyst.reports CASCADE")
         connection.commit()
@@ -168,6 +171,74 @@ def test_company_keeps_quarter_and_year_to_date_and_downloads_facts_once(conn):
     assert sum("companyfacts" in url for url in sec.calls) == 1
     edgar.save_facts(edgar.parse_facts(sec.get_json("companyfacts"), 1), conn)
     assert count(conn, "fundamentals") == 2
+
+
+class FakeInsiderSite:
+    """Plays the SEC: the quarterly file for 2024 Q1, and single forms filed after it."""
+
+    def __init__(self):
+        self.asked = []
+        self.forms = {"A-1": "2024-03-31", "A-8": "2024-04-03"}
+        self.broken = set()
+
+    def get_bytes(self, url):
+        self.asked.append(url.rsplit("/", 1)[-1])
+        if url == insiders.PAGE:
+            return b'<a href="/files/x/2024q1_form345.zip">'
+        if url.endswith(".zip"):
+            return QUARTER
+        return b"<html>" if any(name in url for name in self.broken) else form_xml()
+
+    def get_json(self, url):
+        return {"filings": {"recent": {
+            "accessionNumber": list(self.forms),
+            "filingDate": list(self.forms.values()),
+            "form": ["4"] * len(self.forms),
+            "primaryDocument": ["xslF345X05/form4.xml"] * len(self.forms),
+        }}}
+
+
+def test_insider_trades_are_loaded_once_and_kept_up_to_date(conn, monkeypatch, capsys):
+    site = FakeInsiderSite()
+    monkeypatch.setattr(insiders, "JsonClient", lambda client, per_second: site)
+    monkeypatch.setattr(insiders, "get_settings", lambda: SimpleNamespace(sec_user_agent="a@b.c"))
+    edgar.save_company(7, "SEVN", "Seven Inc", None, conn)
+
+    insiders.refresh(conn)
+    assert site.asked[1:] == ["2024q1_form345.zip", "form4.xml"]  # A-1 was in the quarterly file
+    assert (count(conn, "insider_filings"), count(conn, "insider_trades")) == (3, 3)
+
+    site.asked.clear()
+    insiders.refresh(conn)
+    assert len(site.asked) == 1  # only the page with the links
+
+    edgar.save_company(99, "NEW", "New Member Inc", None, conn)
+    insiders.refresh(conn)
+    assert "2024q1_form345.zip" in site.asked  # a new company needs the old files again
+    assert (count(conn, "insider_filings"), count(conn, "insider_trades")) == (4, 4)
+
+    # An unreadable form is skipped and tried again. It doesn't stop the others.
+    site.forms |= {"A-10": "2024-04-05", "A-11": "2024-04-05"}
+    site.broken = {"/A10/"}
+    insiders.refresh(conn)
+    assert "SEVN A-10 (ParseError)" in capsys.readouterr().out
+    site.broken = set()
+    insiders.refresh(conn)
+    assert count(conn, "insider_filings") == 6
+
+
+def test_the_model_reads_insider_trades_without_corrections_or_outside_owners(conn, database):
+    filings, trades = insiders.parse_quarter(QUARTER, {7})
+    insiders.save(filings, trades, conn)
+    for name, changes in {"C": {"form_type": "4/A"}, "T": {"is_director": False, "is_officer": False}}.items():
+        copy = filings.head(1).assign(accession_no=name, **changes)
+        insiders.save(copy, trades.assign(accession_no=name), conn)
+    conn.commit()
+    reader = conninfo.make_conninfo(database, user="model_reader", password="model_reader")
+    with psycopg.connect(reader) as model:
+        found = dataset.load_insiders(model)
+    assert sorted(found["code"].fillna("-")) == ["-", "P", "S"]
+    assert set(found["owner_cik"]) == {60, 61}
 
 
 def test_universe_round_trip(conn):

@@ -54,6 +54,19 @@ def make(companies=30, start="2015-01-01", end="2018-12-31", signal=0.0, seed=1)
                 value = rng.normal(100, 1)
                 macro.append((name, month, value, month + pd.Timedelta(days=delay)))
 
+    # Two insiders per company, on random days. One form in three has no open-market trade.
+    traded = pd.DatetimeIndex(rng.choice(days, 40 * companies))
+    insiders = pd.DataFrame(
+        {
+            "cik": np.arange(40 * companies) % companies,
+            "owner_cik": rng.integers(1000, 1002, 40 * companies),
+            "code": rng.choice(["P", "S", None], 40 * companies),
+            "trade_date": traded,
+            "available_at": traded + pd.to_timedelta(rng.integers(1, 5, len(traded)), unit="D"),
+        }
+    )
+    insiders.loc[insiders["code"].isna(), "trade_date"] = pd.NaT
+
     return Tables(
         prices=prices,
         splits=pd.DataFrame({"ticker": ["C000"], "ex_date": [days[-100]], "value": [4.0]}),
@@ -80,4 +93,5 @@ def make(companies=30, start="2015-01-01", end="2018-12-31", signal=0.0, seed=1)
             },
             dtype=object,
         ),
+        insiders=insiders,
     )

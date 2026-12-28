@@ -18,9 +18,9 @@ import psycopg
 
 from marksights.config import get_settings
 from marksights.db.apply import apply_schema
-from marksights.ingest import edgar, load_fred, load_prices, news, universe
+from marksights.ingest import edgar, insiders, load_fred, load_prices, news, universe
 
-STEPS = ("fred", "universe", "prices", "edgar", "news")
+STEPS = ("fred", "universe", "prices", "edgar", "insiders", "news")
 
 STATUS = [
     ("Macro (FRED)", "macro_observations", "series_id", "obs_date"),
@@ -29,6 +29,8 @@ STATUS = [
     ("Index changes", "sp500_changes", "removed", "effective_date"),
     ("Filings", "filings", "cik", "available_at::date"),
     ("Fundamentals", "fundamentals", "cik", "available_at"),
+    ("Insider forms", "insider_filings", "cik", "available_at"),
+    ("Insider trades", "insider_trades", "accession_no", "trade_date"),
     ("News", "news", "ticker", "available_at::date"),
 ]
 
@@ -47,6 +49,8 @@ def run_step(name: str, conn, limit: int | None, news_days: int | None = None) -
         load_prices.refresh(conn, limit)
     elif name == "edgar":
         edgar.refresh(conn, limit)
+    elif name == "insiders":
+        insiders.refresh(conn, limit)
     elif name == "news":
         news.refresh(conn, limit, news_days)
 

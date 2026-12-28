@@ -44,6 +44,7 @@ class Tables:
     members: pd.DataFrame  # ticker, sector, cik, added_on
     companies: pd.DataFrame  # ticker, cik, sic
     changes: pd.DataFrame  # effective_date, added, removed (datetime.date)
+    insiders: pd.DataFrame  # cik, owner_cik, code, trade_date, available_at
 
 
 def connect_as_model() -> psycopg.Connection:
@@ -117,6 +118,28 @@ def load_tables(conn) -> Tables:
             conn, "SELECT ticker, cik, sic FROM market.companies", text=("ticker", "sic")
         ),
         changes=changes,
+        insiders=load_insiders(conn),
+    )
+
+
+INSIDER_COLUMNS = ["cik", "owner_cik", "code", "trade_date", "available_at"]
+
+
+def load_insiders(conn) -> pd.DataFrame:
+    """What directors and officers traded. Forms without a trade have a blank code.
+
+    Corrections (4/A) are left out: most repeat the whole form, so the same trade would
+    count twice, and the original is what people saw first.
+    """
+    if conn.execute("SELECT to_regclass('market.insider_filings')").fetchone()[0] is None:
+        return pd.DataFrame(columns=INSIDER_COLUMNS)  # refresh has not made the table yet
+    return _read(
+        conn,
+        "SELECT DISTINCT f.cik, f.owner_cik, t.code, t.trade_date, f.available_at"
+        " FROM market.insider_filings f LEFT JOIN market.insider_trades t USING (accession_no)"
+        " WHERE f.form_type IN ('4', '5') AND (f.is_director OR f.is_officer)",
+        dates=("trade_date", "available_at"),
+        text=("code",),
     )
 
 
@@ -229,6 +252,26 @@ def add_accounts(rows: pd.DataFrame, tables: Tables, close: pd.DataFrame) -> pd.
     return pd.concat([rows.drop(columns="order").reset_index(drop=True), ratios], axis=1)
 
 
+def add_insiders(rows: pd.DataFrame, insiders: pd.DataFrame) -> pd.DataFrame:
+    """Join each row to its insider features, from the forms public by that date."""
+    empty = rows.assign(**dict.fromkeys(f.INSIDER_FEATURES, np.nan))
+    if insiders.empty or rows.empty:
+        return empty
+    known = join_predecessors(insiders, rows)
+    for column in ("trade_date", "available_at"):
+        known[column] = known[column].astype("datetime64[ns]")
+    parts = []
+    for date in rows["date"].unique():
+        date = pd.Timestamp(date)
+        recent = known["available_at"].between(date - pd.DateOffset(years=f.HABIT_YEARS + 2), date)
+        parts.append(f.insider_features(known[recent], date).assign(date=date).reset_index())
+    found = pd.concat(parts, ignore_index=True).astype({"cik": float})
+    keys = rows[["date", "cik"]].astype({"date": "datetime64[ns]", "cik": float})
+    found["date"] = found["date"].astype("datetime64[ns]")
+    joined = keys.merge(found, on=["date", "cik"], how="left")
+    return rows.assign(**{name: joined[name].to_numpy() for name in f.INSIDER_FEATURES})
+
+
 def add_labels(rows: pd.DataFrame, adj: pd.DataFrame) -> pd.DataFrame:
     """Add relative_return, label and label_known (when the outcome could be seen).
 
@@ -299,6 +342,7 @@ def build_panel(tables: Tables, dates: list[pd.Timestamp] | None = None) -> pd.D
     rows["rel_6m"] = rows["ret_6m"] - np.where(np.isnan(sector), market, sector)
 
     rows = add_accounts(rows, tables, close)
+    rows = add_insiders(rows, tables.insiders)
 
     economy = {}
     for date in dates:

@@ -1,4 +1,4 @@
-"""Shared JSON client: rate limiting, retries and an optional on-disk cache."""
+"""Shared download client: rate limiting, retries and an optional on-disk cache."""
 
 from __future__ import annotations
 
@@ -63,7 +63,7 @@ class JsonClient:
         ):
             return json.loads(path.read_text(encoding="utf-8"))
 
-        payload = self._download(url, params)
+        payload = self._download(url, params).json()
 
         if max_age is not None:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
@@ -73,7 +73,11 @@ class JsonClient:
             temporary.replace(path)
         return payload
 
-    def _download(self, url: str, params: dict | None):
+    def get_bytes(self, url: str) -> bytes:
+        """GET a file that isn't JSON, such as a zip or a web page. Never cached."""
+        return self._download(url, None).content
+
+    def _download(self, url: str, params: dict | None) -> httpx.Response:
         for attempt in range(1, self.max_tries + 1):
             self._wait_for_turn()
             last_try = attempt == self.max_tries
@@ -89,4 +93,4 @@ class JsonClient:
                 self._sleep(int(retry_after) if retry_after.isdigit() else 2**attempt)
                 continue
             response.raise_for_status()
-            return response.json()
+            return response

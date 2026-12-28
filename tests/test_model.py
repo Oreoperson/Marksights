@@ -43,6 +43,7 @@ def as_it_was(tables, day):
         macro=tables.macro[tables.macro["available_at"] <= day],
         members=members.assign(sector="Information Technology", added_on=pd.NaT),
         changes=tables.changes[tables.changes["effective_date"] <= day.date()],
+        insiders=tables.insiders[tables.insiders["available_at"] <= day],
     )
 
 
@@ -199,6 +200,8 @@ def test_model_finds_nothing_in_pure_luck(results):
     """If this scores well, the test itself is leaking the answers."""
     assert abs(results[0.0].loc[("lightgbm", "all"), "rank_ic"]) < 0.15
     assert abs(results[0.0].loc[("ranker", "all"), "rank_ic"]) < 0.15
+    for name in train.WITH_INSIDERS:
+        assert abs(results[0.0].loc[(name, "all"), "rank_ic"]) < 0.15
     assert "could be luck" in train.verdict_on(results[0.0].reset_index())
 
 
@@ -214,6 +217,22 @@ def fitted(panel):
         )
         out[name] = model, X[inputs].tail(29)
     return out
+
+
+def test_models_with_insider_trades_are_skipped_until_there_are_some(monkeypatch):
+    market = fake_market.make(end="2019-12-31")
+    panel = dataset.build_panel(dataclasses.replace(market, insiders=market.insiders.head(0)))
+    monkeypatch.setattr(train, "MODELS", {
+        "base rates": train.MODELS["base rates"], "ranker+ins": train.MODELS["ranker+ins"],
+    })
+    results = train.backtest(panel, dataset.model_input(panel), [2018])
+    assert set(results["model"]) == {"base rates"}
+
+
+def test_insider_trades_only_reach_the_models_that_test_them():
+    for name, (_, inputs) in train.MODELS.items():
+        used = {column.removesuffix(features.IN_SECTOR) for column in inputs}
+        assert bool(used & set(features.INSIDER_FEATURES)) == (name in train.WITH_INSIDERS)
 
 
 def test_pushes_add_up_to_the_difference_between_buy_and_sell(fitted):

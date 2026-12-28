@@ -129,6 +129,41 @@ CREATE TABLE IF NOT EXISTS market.sp500_changes (
 );
 
 -- ---------------------------------------------------------------------------
+-- Insider trades (SEC forms 4 and 5): what a company's own directors, officers and
+-- large shareholders bought and sold. One row per form, and one per open-market trade.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS market.insider_filings (
+    accession_no  TEXT    PRIMARY KEY,
+    cik           BIGINT  NOT NULL,            -- the company whose shares they are
+    owner_cik     BIGINT  NOT NULL,            -- the person. Joint forms keep one of them
+    is_director   BOOLEAN NOT NULL,
+    is_officer    BOOLEAN NOT NULL,
+    is_ten_percent BOOLEAN NOT NULL,           -- owns more than 10% of the company
+    form_type     TEXT    NOT NULL,            -- 4, 5, or 4/A and 5/A for corrections
+    available_at  DATE    NOT NULL             -- the day AFTER the filing date
+);
+CREATE INDEX IF NOT EXISTS insider_filings_company ON market.insider_filings (cik, available_at);
+
+CREATE TABLE IF NOT EXISTS market.insider_trades (
+    accession_no  TEXT    NOT NULL REFERENCES market.insider_filings ON DELETE CASCADE,
+    line          INTEGER NOT NULL,            -- order within the form
+    code          TEXT    NOT NULL CHECK (code IN ('P', 'S')),   -- bought or sold
+    trade_date    DATE    NOT NULL,
+    shares        DOUBLE PRECISION,            -- as written, before any later split
+    price         DOUBLE PRECISION,
+    available_at  DATE    NOT NULL,            -- same as the form's
+    PRIMARY KEY (accession_no, line)
+);
+
+-- Which of the SEC's quarterly files have been loaded for which company.
+CREATE TABLE IF NOT EXISTS market.insider_loads (
+    cik           BIGINT  NOT NULL,
+    quarter       TEXT    NOT NULL,            -- e.g. '2026q3'
+    available_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (cik, quarter)
+);
+
+-- ---------------------------------------------------------------------------
 -- Company news (Finnhub). Stories about analyst ratings, targets or estimates
 -- are dropped before saving. See ingest/news.py.
 -- ---------------------------------------------------------------------------
