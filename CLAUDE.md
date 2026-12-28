@@ -33,7 +33,7 @@ an independent model's verdict. See README.md for the plan and architecture.
   `refresh.py` runs them all, `http.py` holds rate limits, retries and the cache
 - `src/marksights/model/`: `features.py` (pure functions), `dataset.py` (point-in-time table
   and labels, reads as `model_reader`), `models.py`, `train.py` (year-by-year test), `predict.py`
-- `src/marksights/reports/`: `extract.py` (Claude reads a PDF, every quote is checked against it),
+- `src/marksights/reports/`: `extract.py` (Gemini reads a PDF, every quote is checked against it),
   `read.py` (command, saves to the `analyst` schema). `model/` and `ingest/` must never import it
 - `src/marksights/compare.py`: report against model, the only place where the two meet
 - `docs/experiments.md`: every model version tried. Add a row for each new one, and never
@@ -51,7 +51,7 @@ python -m marksights.ingest.refresh            # update all data (add --limit 5 
 python -m marksights.ingest.refresh --status   # what is stored
 python -m marksights.model.train               # build features, test year by year, save the model
 python -m marksights.model.predict AAPL        # verdict and the reasons for it
-python -m marksights.reports.read             # read new PDFs in data/reports (paid API)
+python -m marksights.reports.read             # read new PDFs in data/reports (free Gemini key)
 python -m marksights.compare                  # every stored report against the model
 pytest -v
 ruff check .

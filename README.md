@@ -54,13 +54,15 @@ The verdict is **supports**, **neutral** or **contradicts**, with Buy/Hold/Sell 
 
 ## Reading a report
 
-Put PDFs you are allowed to use in `data/reports` (kept out of git), add `ANTHROPIC_API_KEY` to `.env`, then:
+Put PDFs you are allowed to use in `data/reports` (kept out of git), add a free `GEMINI_API_KEY` to `.env`, then:
 
 ```bash
 python -m marksights.reports.read
 ```
 
-Claude reads the PDF and returns the rating, price target, projections, reasons and risks, each with the words it came from. Every quote is looked up in the PDF's own text, and findings that are not there are thrown away. The PDF is sent to the Claude API, which is paid; each run prints what it cost.
+Google Gemini reads the PDF and returns the rating, price target, projections, thesis, catalysts and risks, each with the words it came from. Every quote is looked up in the PDF's own text, and findings that are not there are thrown away.
+
+It uses `gemini-3.8-flash`, and falls back to `gemini-3.5-flash-lite` when the first one's free limit is used up. The PDF is sent to Google, so leave out anything confidential.
 
 ## Comparing it with the model
 
@@ -96,7 +98,7 @@ It also shows how often the share has moved as far as the price target needs in 
 
 ## Tech stack
 
-Python (FastAPI, pandas, LightGBM, scikit-learn, SHAP, MLflow), Postgres with TimescaleDB, pypdf and the Claude API for report parsing, FinBERT for sentiment, Next.js with TradingView Lightweight Charts for the UI, Docker Compose to run it.
+Python (FastAPI, pandas, LightGBM, scikit-learn, SHAP, MLflow), Postgres with TimescaleDB, pypdf and the Gemini API for report parsing, FinBERT for sentiment, Next.js with TradingView Lightweight Charts for the UI, Docker Compose to run it.
 
 ## Timeline: 2 weeks full time
 

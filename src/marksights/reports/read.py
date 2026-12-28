@@ -3,9 +3,8 @@
     python -m marksights.reports.read                 # every new PDF in data/reports
     python -m marksights.reports.read my_report.pdf   # just this one
 
-A file that was read before is not sent again, so running this twice costs nothing.
-Use --again to repeat one. Only use reports you are allowed to have, and note that
-each PDF is sent to the Claude API.
+A file that was read before is not sent again. Use --again to repeat one. Only use
+reports you are allowed to have, and note that each PDF is sent to Google Gemini.
 """
 
 from __future__ import annotations
@@ -15,8 +14,9 @@ import hashlib
 import sys
 from pathlib import Path
 
-import anthropic
+import httpx2
 import psycopg
+from google.genai import errors
 
 from marksights.config import get_settings
 from marksights.db.apply import apply_schema
@@ -24,9 +24,6 @@ from marksights.reports import extract
 from marksights.reports.extract import Report, ReportError
 
 FOLDER = Path("data/reports")
-
-# Dollars per million tokens (in, out) for extract.MODEL, December 2026.
-PRICE = (4.00, 20.00)
 
 
 def clean_ticker(ticker: str | None) -> str | None:
@@ -52,8 +49,10 @@ def findings(report: Report) -> list[tuple]:
         add("price", price, "Share price in the report", value=price.value, unit=price.currency)
     for p in report.projections:
         add("projection", p, p.metric, p.period, p.value, p.unit)
-    for point in report.reasons:
-        add("reason", point, point.summary)
+    for point in report.thesis:
+        add("thesis", point, point.summary)
+    for point in report.catalysts:
+        add("catalyst", point, point.summary)
     for point in report.risks:
         add("risk", point, point.summary)
     return rows
@@ -123,20 +122,18 @@ def read_file(path: Path, conn, client, again: bool = False) -> None:
     known = conn.execute(
         "SELECT ticker FROM analyst.reports WHERE file_sha256 = %s", (digest,)
     ).fetchone()
-    conn.commit()  # don't hold a transaction open while waiting for Claude
+    conn.commit()  # don't hold a transaction open while waiting for Gemini
     if known and not again:
         print(f"  Already read ({known[0]}). Use --again to repeat it.")
         return
 
     pages = extract.read_pages(pdf)
-    print(f"  {len(pages)} pages. Asking Claude, which can take a few minutes...", flush=True)
-    report, model, usage = extract.ask_claude(pdf, client)
-    if model == extract.MODEL:
-        cost = (usage.input_tokens * PRICE[0] + usage.output_tokens * PRICE[1]) / 1e6
-        print(f"  Cost about ${cost:.2f}")
+    print(f"  {len(pages)} pages. Asking Gemini, which can take a minute or two...", flush=True)
+    report, model = extract.ask_gemini(pdf, client)
+    print(f"  Read by {model}")
     ticker = clean_ticker(report.ticker)
     if not ticker:
-        raise ReportError("Claude found no US-listed company in it")
+        raise ReportError("Gemini found no US-listed company in it")
     report, dropped = extract.confirm(report, pages)
     save(report, ticker, path.name, digest, model, conn)
     show(report, ticker, dropped)
@@ -158,33 +155,35 @@ def main() -> int:
         print(f"No reports yet. Put your PDFs in {FOLDER.resolve()}")
         return 1
 
-    problems = 0
-    settings = get_settings()  # also loads .env, where the Claude key lives
-    client = anthropic.Anthropic()
-    if not (client.api_key or client.auth_token or client.credentials):
-        print("No Claude key. Add ANTHROPIC_API_KEY to your .env file.")
+    settings = get_settings()
+    if not settings.gemini_api_key:
+        print("No Gemini key. Add GEMINI_API_KEY to your .env file. It is free:")
+        print("https://aistudio.google.com/apikey")
         return 1
+    client = extract.connect(settings.gemini_api_key)
+    problems = 0
     with psycopg.connect(settings.database_url) as conn:
         apply_schema(conn)
         for path in files:
             print(f"\n{path.name}")
             try:
                 read_file(path, conn, client, args.again)
-            except (anthropic.AuthenticationError, anthropic.PermissionDeniedError):
-                print("  PROBLEM: the Claude key was refused. Check ANTHROPIC_API_KEY in .env.")
+            except extract.LimitReached:
+                print("  STOPPED: the free Gemini limit is used up. Wait a minute and run this")
+                print("  again. If that doesn't help, the daily limit resets around 8 am UK time.")
                 return 1
-            except anthropic.RateLimitError:
-                print("  PROBLEM: too many requests to Claude. Wait a few minutes and run it again.")
-                return 1
+            except errors.APIError as error:
+                if error.code in (401, 403) or "api key" in str(error.message).lower():
+                    print("  STOPPED: Google refused the key. Check GEMINI_API_KEY in .env.")
+                    return 1
+                problems += 1
+                print(f"  PROBLEM: Gemini answered with error {error.code}: {error.message}")
+            except httpx2.TransportError:
+                problems += 1
+                print("  PROBLEM: could not reach Google. Check your internet connection.")
             except (OSError, ReportError) as error:
                 problems += 1
                 print(f"  PROBLEM: {error}")
-            except anthropic.APIStatusError as error:
-                problems += 1
-                print(f"  PROBLEM: Claude answered with an error: {error.message}")
-            except anthropic.APIConnectionError:
-                problems += 1
-                print("  PROBLEM: could not reach Claude. Check your internet connection.")
     return 1 if problems else 0
 
 
