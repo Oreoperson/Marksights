@@ -52,6 +52,16 @@ flowchart LR
 
 The verdict is **supports**, **neutral** or **contradicts**, with Buy/Hold/Sell probabilities and the factors that drove it (SHAP).
 
+## Reading a report
+
+Put PDFs you are allowed to use in `data/reports` (kept out of git), add `ANTHROPIC_API_KEY` to `.env`, then:
+
+```bash
+python -m marksights.reports.read
+```
+
+Claude reads the PDF and returns the rating, price target, projections, reasons and risks, each with the words it came from. Every quote is looked up in the PDF's own text, and findings that are not there are thrown away. The PDF is sent to the Claude API, which is paid; each run prints what it cost.
+
 ## Data sources (free and legal)
 
 | Need | Source | Free tier limit |
@@ -72,7 +82,7 @@ The verdict is **supports**, **neutral** or **contradicts**, with Buy/Hold/Sell 
 
 ## Tech stack
 
-Python (FastAPI, pandas, LightGBM, scikit-learn, SHAP, MLflow), Postgres with TimescaleDB, pdfplumber / PyMuPDF and the Claude API for report parsing, FinBERT for sentiment, Next.js with TradingView Lightweight Charts for the UI, Docker Compose to run it.
+Python (FastAPI, pandas, LightGBM, scikit-learn, SHAP, MLflow), Postgres with TimescaleDB, pypdf and the Claude API for report parsing, FinBERT for sentiment, Next.js with TradingView Lightweight Charts for the UI, Docker Compose to run it.
 
 ## Timeline: 2 weeks full time
 

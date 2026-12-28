@@ -145,16 +145,41 @@ CREATE TABLE IF NOT EXISTS market.news (
 );
 
 -- ---------------------------------------------------------------------------
--- Analyst store: placeholder until phase 3 (report parser).
+-- Analyst store: reports read by marksights.reports. Only findings whose quote
+-- was found in the PDF are kept. Used for the final comparison, never training.
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS analyst.reports (
     report_id     BIGSERIAL PRIMARY KEY,
     ticker        TEXT NOT NULL,
     broker        TEXT,
     published_at  DATE,
-    rating        TEXT,                        -- buy / hold / sell
+    rating        TEXT,                        -- Buy / Hold / Sell, NULL if none was confirmed
     price_target  DOUBLE PRECISION,
     source_url    TEXT
+);
+ALTER TABLE analyst.reports ADD COLUMN IF NOT EXISTS company TEXT;
+ALTER TABLE analyst.reports ADD COLUMN IF NOT EXISTS rating_as_written TEXT;     -- e.g. 'Overweight'
+ALTER TABLE analyst.reports ADD COLUMN IF NOT EXISTS currency TEXT;              -- of the target
+ALTER TABLE analyst.reports ADD COLUMN IF NOT EXISTS horizon_months INTEGER;
+ALTER TABLE analyst.reports ADD COLUMN IF NOT EXISTS price_then DOUBLE PRECISION; -- in the report
+ALTER TABLE analyst.reports ADD COLUMN IF NOT EXISTS file_name TEXT;
+ALTER TABLE analyst.reports ADD COLUMN IF NOT EXISTS file_sha256 TEXT;           -- same file, one row
+ALTER TABLE analyst.reports ADD COLUMN IF NOT EXISTS read_by TEXT;               -- which Claude model
+ALTER TABLE analyst.reports ADD COLUMN IF NOT EXISTS read_at TIMESTAMPTZ DEFAULT now();
+CREATE UNIQUE INDEX IF NOT EXISTS reports_file ON analyst.reports (file_sha256);
+
+-- The words behind each finding, and where they are in the PDF.
+CREATE TABLE IF NOT EXISTS analyst.report_findings (
+    report_id  BIGINT  NOT NULL REFERENCES analyst.reports ON DELETE CASCADE,
+    position   INTEGER NOT NULL,               -- order within the report
+    kind       TEXT    NOT NULL,               -- rating, date, target, price, projection, reason, risk
+    label      TEXT    NOT NULL,               -- e.g. 'Revenue', or the reason in one sentence
+    period     TEXT,                           -- projections only, e.g. 'FY2027E'
+    value      DOUBLE PRECISION,
+    unit       TEXT,
+    quote      TEXT    NOT NULL,
+    page       INTEGER NOT NULL,
+    PRIMARY KEY (report_id, position)
 );
 
 -- ---------------------------------------------------------------------------

@@ -12,10 +12,12 @@ import pandas as pd
 import psycopg
 import pytest
 from psycopg import conninfo
+from test_reports import PDF, FakeClaude, answer, source
 
 from marksights.db.apply import apply_schema
 from marksights.ingest import edgar, load_prices, news, prices, refresh, universe
 from marksights.model import dataset
+from marksights.reports import read
 
 URL = os.environ.get("TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL is not set")
@@ -41,6 +43,7 @@ def conn(database):
         apply_schema(connection)
         tables = "prices_daily, corporate_actions, fundamentals, filings, companies, news"
         connection.execute(f"TRUNCATE {', '.join('market.' + t for t in tables.split(', '))}")
+        connection.execute("TRUNCATE analyst.reports CASCADE")
         connection.commit()
         yield connection
 
@@ -199,8 +202,30 @@ def test_news_is_saved_once(conn):
 def test_model_reader_sees_market_but_never_analyst(conn):
     conn.execute("SET ROLE model_reader")
     conn.execute("SELECT * FROM market.news")
-    with pytest.raises(psycopg.errors.InsufficientPrivilege):
-        conn.execute("SELECT * FROM analyst.reports")
+    for table in ("reports", "report_findings"):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
+            conn.execute(f"SELECT * FROM analyst.{table}")
+
+
+def test_a_report_is_stored_once_and_claude_is_asked_once(conn, tmp_path, capsys):
+    path = tmp_path / "acme.pdf"
+    path.write_bytes(PDF)
+    invented = {"value": 300, "currency": "USD", "source": source("We see it at $300.")}
+    claude = FakeClaude(answer(price_target=invented))
+    read.read_file(path, conn, claude)
+    read.read_file(path, conn, claude)
+    assert len(claude.requests) == 1
+    query = "SELECT ticker, rating, rating_as_written, price_target, published_at FROM"
+    stored = conn.execute(f"{query} analyst.reports").fetchall()
+    assert stored == [("ACME", "Buy", "Overweight", None, D(2026, 12, 14))]
+    assert "price target 300" in capsys.readouterr().out
+
+    # Read again on purpose: the new reading replaces the old one, findings included.
+    claude = FakeClaude(answer())
+    read.read_file(path, conn, claude, again=True)
+    assert conn.execute(f"{query} analyst.reports").fetchall()[0][3] == 250
+    kinds = conn.execute("SELECT kind FROM analyst.report_findings ORDER BY position").fetchall()
+    assert [k for (k,) in kinds] == ["rating", "date", "target", "price", "projection", "reason"]
 
 
 def test_status_runs(conn, capsys):
