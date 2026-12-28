@@ -41,13 +41,13 @@ class Source(BaseModel):
 
 
 class Rating(BaseModel):
-    as_written: str = Field(description="The broker's own word, e.g. 'Overweight'")
+    as_written: str = Field(description="The broker's own word or stars, e.g. 'Overweight' or '★★★★'")
     call: Literal["Buy", "Hold", "Sell", "Not rated"]
     source: Source
 
 
 class Published(BaseModel):
-    date: dt.date
+    date: dt.date = Field(description="If only a month is printed, the last day of that month")
     source: Source
 
 
@@ -94,6 +94,12 @@ from $230" means 250.
 - Map the broker's rating to a call: Buy (also Overweight, Outperform, Add, Accumulate), \
 Hold (also Neutral, Equal-weight, Market perform, In line), Sell (also Underweight, \
 Underperform, Reduce). Use the broker's own rating key if the report prints one.
+- If the report rates the share with stars out of five instead of a word, as Morningstar does, \
+write the filled stars as the rating (★★ for two) and in its quote, e.g. "ACME ★★ 14 Dec 2026". \
+4 or 5 stars is Buy, 3 is Hold, 1 or 2 is Sell. Take the stars of this company, not of a \
+competitor, and not its ESG or other ratings.
+- A fair value estimate is the price target when the report gives no other. horizon_months is \
+only for a period the report gives for that target, not one from its general methodology.
 - projections: the analyst's own forecasts for the main measures (revenue, earnings per share, \
 margins, cash flow, growth), at most 15. Leave out past results and consensus figures.
 - thesis: the 3 to 5 main arguments for the rating. catalysts: up to 5 coming events the \
@@ -120,8 +126,20 @@ def read_pages(pdf: bytes) -> list[str]:
     except pypdf.errors.PyPdfError as error:
         raise ReportError(f"this is not a readable PDF ({error})") from error
     if sum(len(page.strip()) for page in pages) < 200:
-        raise ReportError("the PDF has no text, only pictures of pages, so quotes can't be checked")
+        raise ReportError(
+            "its pages are pictures without text, so quotes can't be checked."
+            " A file made with 'print to PDF' is often like this: download the original instead"
+        )
+    if any("morningstar" in page.casefold() for page in pages):
+        pages = [_show_stars(page) for page in pages]
     return pages
+
+
+def _show_stars(text: str) -> str:
+    """Morningstar draws its stars with a font in which the letter Q looks like a star."""
+    # The date can follow without a space, "QQQ20 Feb", but a single Q before a digit is a quarter.
+    stars = r"(?<![^\W\d_])(?:Q{2,5}(?![^\W\d_])|Q(?!\w))"
+    return re.sub(stars, lambda found: f" {'★' * len(found[0])} ", text)
 
 
 def connect(api_key: str) -> genai.Client:
@@ -180,7 +198,7 @@ def _plain(text: str) -> str:
 
 def _squeezed(text: str) -> str:
     """Without spaces and punctuation, because PDFs break lines and words anywhere."""
-    return re.sub(r"[^\w.%$€£]", "", _plain(text))
+    return re.sub(r"[^\w.%$€£★]", "", _plain(text))
 
 
 def find_quote(source: Source, pages: list[str]) -> int | None:
@@ -213,14 +231,38 @@ def has_number(value: float, quote: str) -> bool:
 
 def _has_date(day: dt.date, quote: str) -> bool:
     numbers = [abs(n) for n in numbers_in(quote)]
-    return day.day in numbers and (day.year in numbers or day.year % 100 in numbers)
+    if day.day in numbers:
+        return day.year in numbers or day.year % 100 in numbers
+    # "June 2025" has no day. Then only the last day of that month will do.
+    month_end = (day + dt.timedelta(days=1)).day == 1
+    named = f"{day:%b}".casefold() in _plain(quote)
+    return month_end and named and numbers == [day.year]
+
+
+def _has_rating(rating: Rating) -> bool:
+    if "★" not in rating.as_written:
+        word = _plain(rating.as_written)
+        return bool(word) and word in _plain(rating.source.quote)
+    stars = rating.as_written.count("★")
+    call = "Buy" if stars >= 4 else "Hold" if stars == 3 else "Sell"
+    shown = {len(run) for run in re.findall("★+", rating.source.quote)}
+    return shown == {stars} and rating.call == call
 
 
 def confirm(report: Report, pages: list[str]) -> tuple[Report, list[str]]:
     """Keep only what the PDF backs up. Returns the clean report and what was dropped."""
     dropped = []
+    has_stars = any("★" in page for page in pages)
+
+    def quoted(item):
+        """Gemini may copy a star as the letter Q too, so quotes get the same treatment."""
+        if not has_stars:
+            return item
+        source = item.source.model_copy(update={"quote": _show_stars(item.source.quote)})
+        return item.model_copy(update={"source": source})
 
     def keep(item, name: str, supported: bool = True):
+        item = quoted(item)
         page = find_quote(item.source, pages) if supported else None
         if page is None:
             dropped.append(name)
@@ -230,8 +272,7 @@ def confirm(report: Report, pages: list[str]) -> tuple[Report, list[str]]:
 
     changes = {}
     if rating := report.rating:
-        said = _plain(rating.as_written) in _plain(rating.source.quote)
-        changes["rating"] = keep(rating, f"rating {rating.as_written}", bool(said))
+        changes["rating"] = keep(rating, f"rating {rating.as_written}", _has_rating(quoted(rating)))
     if published := report.published:
         said = _has_date(published.date, published.source.quote)
         changes["published"] = keep(published, f"date {published.date}", said)

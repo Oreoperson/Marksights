@@ -62,6 +62,8 @@ python -m marksights.reports.read
 
 Google Gemini reads the PDF and returns the rating, price target, projections, thesis, catalysts and risks, each with the words it came from. Every quote is looked up in the PDF's own text, and findings that are not there are thrown away.
 
+Star ratings, as Morningstar uses, count as Buy (4 or 5), Hold (3) or Sell (1 or 2), and its fair value estimate counts as the price target. A PDF whose pages are only pictures is refused, because its quotes can't be checked.
+
 It uses `gemini-3.8-flash`, and falls back to `gemini-3.5-flash-lite` when the first one's free limit is used up. The PDF is sent to Google, so leave out anything confidential.
 
 ## Comparing it with the model
