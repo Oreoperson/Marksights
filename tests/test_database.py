@@ -8,15 +8,17 @@ import datetime as dt
 import os
 import uuid
 
+import numpy as np
 import pandas as pd
 import psycopg
 import pytest
 from psycopg import conninfo
 from test_reports import PDF, FakeClaude, answer, source
 
+from marksights import compare
 from marksights.db.apply import apply_schema
 from marksights.ingest import edgar, load_prices, news, prices, refresh, universe
-from marksights.model import dataset
+from marksights.model import dataset, predict
 from marksights.reports import read
 
 URL = os.environ.get("TEST_DATABASE_URL")
@@ -255,3 +257,49 @@ def test_model_loads_its_data_without_access_to_analyst_views(conn, database, mo
             dataset.connect_as_model()
     finally:
         apply_schema(conn)  # takes the access away again
+
+
+def store_report(conn, published, broker="Example Securities", **changes):
+    row = {
+        "ticker": "ACME", "broker": broker, "published_at": published, "rating": "Buy",
+        "rating_as_written": "Overweight", "price_target": 400.0, "currency": "USD",
+        "horizon_months": 12, "price_then": 320.0,
+    } | changes  # fmt: skip
+    names = ", ".join(f"%({n})s" for n in row)
+    conn.execute(f"INSERT INTO analyst.reports ({', '.join(row)}) VALUES ({names})", row)
+
+
+def test_only_the_newest_report_of_each_broker_is_compared(conn):
+    store_report(conn, D(2026, 6, 1), rating="Hold")
+    store_report(conn, D(2026, 9, 1), rating="Buy")
+    store_report(conn, D(2026, 5, 1), broker="Other Bank", rating="Sell")
+    store_report(conn, D(2026, 5, 1), ticker="ZZZ")
+    found = [(r.broker, r.rating) for r in compare.load_reports(conn, ["ACME"])]
+    assert found == [("Example Securities", "Buy"), ("Other Bank", "Sell")]
+    assert len(compare.load_reports(conn, [])) == 3
+
+
+def test_comparison_undoes_a_split_after_the_report(conn, capsys):
+    # A $400 target, then a 4-for-1 split: $100 in today's shares, which trade at $80.
+    split = [0.0] * 49 + [4.0]
+    history = prices.parse_history(bars([80.0] * 50, first="2026-10-01", splits=split), "ACME")
+    prices.save_prices(history, conn)
+    prices.save_actions(
+        prices.parse_actions(bars([80.0] * 50, first="2026-10-01", splits=split), "ACME"), conn
+    )
+    store_report(conn, D(2026, 10, 5))
+    panel = pd.DataFrame({"ticker": ["ACME"]})
+    chances = np.array([[0.6, 0.3, 0.1]])
+    view = predict.View(pd.Timestamp("2026-12-09"), "", panel, panel, chances, panel)
+    view.drivers = lambda row: [("Volatility", -0.2, "high")]
+
+    report = compare.load_reports(conn, [])[0]
+    compare.show(report, view, conn, D(2026, 12, 10))
+    text = capsys.readouterr().out
+    assert "CONTRADICTS: the report says Buy, the model says Sell" in text
+    assert "Target: 100.00 against 80.00 now, +25% to go" in text
+    assert "It was +25% when written" in text
+
+    compare.show(report, view, conn, D(2027, 11, 1))
+    text = capsys.readouterr().out
+    assert "OUT OF DATE" in text and "CONTRADICTS" not in text
