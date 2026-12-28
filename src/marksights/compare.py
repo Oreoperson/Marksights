@@ -25,6 +25,7 @@ from marksights.db.apply import apply_schema
 from marksights.model import predict
 
 SUPPORTS, NEUTRAL, CONTRADICTS = "Supports", "Neutral", "Contradicts"
+OUT_OF_DATE, NOT_COMPARED = "Out of date", "Not compared"
 
 HORIZON = 12  # months, when the report gives none: what brokers normally mean
 DAYS_A_MONTH = 21  # trading days
@@ -109,16 +110,53 @@ def splits_since(conn, ticker: str, published: dt.date) -> float:
     return float(np.prod([value for (value,) in rows]))
 
 
-def show_target(check: TargetCheck, report) -> None:
-    print(f"  Target: {check.target:,.2f} against {check.price:,.2f} now, {check.move:+.0%} to go")
-    if report.price_then and report.price_target:
-        print(f"    It was {report.price_target / report.price_then - 1:+.0%} when written")
+@dataclass
+class Comparison:
+    verdict: str
+    why: str
+    target: TargetCheck | None = None
+    target_note: str = ""  # why there is no target check
+
+
+def assess(report, view: predict.View | None, conn, today: dt.date) -> Comparison:
+    """Everything we can say about one report. `view` is None while there is no model."""
+    left = float(report.horizon_months or HORIZON)
+    if report.published_at:
+        left = months_left(report.published_at, int(left), today)
+    if left <= 0:
+        return Comparison(OUT_OF_DATE, "the period this report was about has ended")
+
+    row = view.row(report.ticker) if view else None
+    if report.rating is None:
+        result = Comparison(NOT_COMPARED, "the report has no confirmed Buy, Hold or Sell rating")
+    elif view is None:
+        result = Comparison(NOT_COMPARED, "there is no model answer yet")
+    elif row is None:
+        why = "the model only covers S&P 500 companies with recent prices"
+        result = Comparison(NOT_COMPARED, why)
+    else:
+        result = Comparison(*judge(report.rating, view.probabilities[row]))
+
+    if not report.price_target:
+        result.target_note = "the report has no confirmed price target"
+    elif report.currency not in (None, "USD"):
+        result.target_note = f"it is in {report.currency}, and our prices are in USD"
+    else:
+        closes = load_closes(conn, report.ticker)
+        if closes.empty or (today - closes.index[-1]).days > OLD_PRICE:
+            result.target_note = "we have no recent price"
+        else:
+            splits = splits_since(conn, report.ticker, report.published_at or today)
+            result.target = check_target(report.price_target / splits, closes, left)
+    return result
+
+
+def explain_target(check: TargetCheck) -> str:
     if check.share is None:
-        print("    Not enough price history to say how unusual that move would be")
-        return
+        return "Not enough price history to say how unusual that move would be"
     direction = "risen" if check.move >= 0 else "fallen"
-    print(
-        f"    The share has {direction} that much in {check.share:.0%} of"
+    return (
+        f"The share has {direction} that much in {check.share:.0%} of"
         f" {check.months}-month periods since {check.since:%Y}"
     )
 
@@ -126,37 +164,26 @@ def show_target(check: TargetCheck, report) -> None:
 def show(report, view: predict.View, conn, today: dt.date) -> None:
     date = f"{report.published_at:%d %B %Y}" if report.published_at else "date not confirmed"
     print(f"\n{report.ticker}: {report.broker or report.file_name}, {date}")
-
-    left = float(report.horizon_months or HORIZON)
-    if report.published_at:
-        left = months_left(report.published_at, int(left), today)
-    if left <= 0:
-        print("  OUT OF DATE: the period this report was about has ended")
+    result = assess(report, view, conn, today)
+    print(f"  {result.verdict.upper()}: {result.why}")
+    if result.verdict == OUT_OF_DATE:
         return
 
     row = view.row(report.ticker)
-    if report.rating is None:
-        print("  NOT COMPARED: the report has no confirmed Buy, Hold or Sell rating")
-    elif row is None:
-        print("  NOT COMPARED: the model only covers S&P 500 companies with recent prices")
-    else:
-        sell, hold, buy = p = view.probabilities[row]
-        verdict, why = judge(report.rating, p)
-        print(f"  {verdict.upper()}: {why}")
+    if report.rating:
         print(f"  Report: {report.rating} ({report.rating_as_written})")
+    if row is not None:
+        sell, hold, buy = p = view.probabilities[row]
         print(f"  Model:  {predict.verdict(p)} (Buy {buy:.0%}, Hold {hold:.0%}, Sell {sell:.0%})")
-
-    if report.price_target and report.currency not in (None, "USD"):
-        print(f"  Target: {report.price_target:,.2f} {report.currency}, not checked (our prices are USD)")
-    elif report.price_target:
-        closes = load_closes(conn, report.ticker)
-        if closes.empty or (today - closes.index[-1]).days > OLD_PRICE:
-            print(f"  Target: {report.price_target:,.2f}, not checked (we have no recent price)")
-        else:
-            since = report.published_at or today
-            target = report.price_target / splits_since(conn, report.ticker, since)
-            show_target(check_target(target, closes, left), report)
-
+    if check := result.target:
+        print(
+            f"  Target: {check.target:,.2f} against {check.price:,.2f} now, {check.move:+.0%} to go"
+        )
+        if report.price_then:
+            print(f"    It was {report.price_target / report.price_then - 1:+.0%} when written")
+        print(f"    {explain_target(check)}")
+    else:
+        print(f"  Target: not checked, because {result.target_note}")
     if row is not None:
         print("  What moved the model most:")
         predict.show_drivers(view, row)

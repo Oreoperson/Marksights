@@ -323,7 +323,7 @@ def test_model_code_never_imports_the_report_reader():
             names = [a.name for a in node.names] if isinstance(node, ast.Import) else []
             if isinstance(node, ast.ImportFrom):
                 names = [f"{node.module}.{a.name}" for a in node.names]
-            banned = ("marksights.reports", "marksights.compare")
+            banned = ("marksights.reports", "marksights.compare", "marksights.web")
             assert not any(name.startswith(banned) for name in names), file.name
 
 

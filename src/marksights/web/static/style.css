@@ -1,0 +1,94 @@
+/* Buy and Sell are blue and red with grey between, which colour-blind people can tell apart. */
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#eef1fb, #0a0d18);
+  --panel: light-dark(#ffffff, #141929);
+  --ink: light-dark(#10131f, #eceffa);
+  --soft: light-dark(#59607a, #9aa3c0);
+  --line: light-dark(#d5dbee, #29304a);
+  --bar: light-dark(#1240e0, #0f1f63);
+  --link: light-dark(#1240e0, #8ea6ff);
+  --buy: light-dark(#257de0, #338ced);
+  --hold: light-dark(#a9afc0, #5d657f);
+  --sell: light-dark(#ec4647, #eb6263);
+  --target: light-dark(#c2500f, #f08a4e);
+}
+* { box-sizing: border-box; min-width: 0; }
+html { scroll-padding-top: 72px; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.5 "Segoe UI", system-ui, sans-serif; }
+[hidden] { display: none !important; }
+a { color: var(--link); }
+h1 { font-size: 34px; line-height: 1.1; margin: 0; }
+h2 { font-size: 19px; line-height: 1.3; margin: 0 0 14px; }
+h2 small { font-weight: 400; font-size: 15px; margin-left: 6px; }
+h3 { font-size: 17px; margin: 0; }
+p { margin: 0; }
+button, input { font: inherit; min-height: 44px; border-radius: 6px; }
+:focus-visible { outline: 3px solid var(--target); outline-offset: 2px; }
+.soft { color: var(--soft); }
+
+.bar { background: var(--bar); color: #fff; display: flex; flex-wrap: wrap; gap: 10px 28px; align-items: center; padding: 10px max(24px, calc((100% - 1240px) / 2 + 24px)); }
+.brand { color: #fff; font-size: 21px; font-weight: 700; text-decoration: none; }
+#search { display: flex; gap: 8px; flex: 1 1 280px; max-width: 460px; }
+#search input { flex: 1; border: 0; padding: 0 12px; background: var(--panel); color: var(--ink); }
+#search button { border: 1px solid #ffffff90; background: transparent; color: #fff; padding: 0 16px; cursor: pointer; }
+
+main, footer, #message { max-width: 1240px; margin: 0 auto; padding: 28px 24px; }
+footer { font-size: 14px; }
+#company { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr); gap: 24px; }
+.head, .wide { grid-column: 1 / -1; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 20px; }
+
+.head { display: flex; flex-wrap: wrap; gap: 14px 44px; align-items: end; }
+.quote strong { font-size: 34px; line-height: 1.1; margin-right: 8px; }
+.quote small { display: block; font-size: 14px; }
+#facts { display: flex; flex-wrap: wrap; gap: 10px 30px; margin: 0 0 0 auto; }
+#facts dt { color: var(--soft); font-size: 14px; }
+#facts dd { margin: 0; font-weight: 600; }
+
+.row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 20px; margin-bottom: 10px; }
+.ranges { display: flex; flex-wrap: wrap; gap: 2px; }
+.ranges button { border: 0; background: none; color: var(--soft); min-height: 36px; padding: 0 9px; font-size: 14px; cursor: pointer; }
+.ranges button[aria-pressed=true] { background: var(--ink); color: var(--panel); }
+/* The chart library builds its own table, so table styles must not reach in here. */
+.chart { display: flex; flex-direction: column; }
+#chart { flex: 1 1 400px; min-height: 400px; }
+#chart-note { font-size: 14px; margin-top: 8px; }
+
+.call { font-size: 30px; line-height: 1.15; font-weight: 700; }
+.odds { display: flex; gap: 2px; height: 14px; margin: 16px 0 8px; }
+.odds i { border-radius: 3px; }
+.keys { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 15px; margin-bottom: 20px; }
+.keys span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; background: var(--c); }
+.drivers { list-style: none; margin: 8px 0 16px; padding: 0; }
+.drivers li { padding: 7px 0; border-top: 1px solid var(--line); font-size: 15px; line-height: 1.35; }
+.drivers small { display: block; color: var(--soft); font-size: 14px; }
+.push { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; margin-top: 5px; height: 6px; }
+.push i { height: 6px; background: var(--buy); border-radius: 0 3px 3px 0; grid-column: 2; }
+.push i.down { background: var(--sell); border-radius: 3px 0 0 3px; grid-column: 1; justify-self: end; }
+.tested { font-size: 14px; }
+
+.report { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 20px; margin-bottom: 14px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 18px 36px; }
+.report ul { margin: 6px 0 14px; padding-left: 20px; }
+.report li { margin-bottom: 6px; }
+.report h4 { margin: 0; font-size: 15px; color: var(--soft); font-weight: 600; }
+.verdict { font-size: 26px; font-weight: 700; line-height: 1.2; margin-top: 12px; }
+details summary { color: var(--link); cursor: pointer; font-size: 14px; }
+blockquote { margin: 4px 0 8px; padding-left: 12px; border-left: 2px solid var(--line); color: var(--soft); font-size: 15px; }
+
+.scroll { overflow-x: auto; }
+#library-table { border-collapse: collapse; width: 100%; background: var(--panel); margin-top: 16px; }
+#library-table :is(th, td) { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--line); }
+#library-table th { color: var(--soft); font-size: 14px; font-weight: 600; }
+#news { list-style: none; margin: 0; padding: 0; }
+#news li { padding: 10px 0; border-top: 1px solid var(--line); }
+#news small { color: var(--soft); font-size: 14px; display: block; }
+
+@media (max-width: 860px) {
+  main, footer, #message { padding: 20px 16px; }
+  .bar { padding: 10px 16px; }
+  #company, .report { grid-template-columns: minmax(0, 1fr); }
+  #facts { margin-left: 0; }
+  #chart { flex-basis: 300px; min-height: 300px; }
+  h1, .quote strong { font-size: 28px; }
+}
