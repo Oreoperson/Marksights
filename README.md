@@ -80,6 +80,14 @@ python -m marksights.compare
 
 It also shows how often the share has moved as far as the price target needs in the time left. A report whose period has ended is not compared.
 
+## The terminal page
+
+```bash
+python -m marksights.web
+```
+
+This opens http://localhost:8000 in your browser: price chart with the reports' targets (MTD to 10Y), the model's view and what drove it, every report with its verdict and quotes, and the news. Only your own computer can open it. Keep the command running while you use the page, and stop it with Ctrl+C.
+
 ## Data sources (free and legal)
 
 | Need | Source | Free tier limit |
@@ -100,14 +108,14 @@ It also shows how often the share has moved as far as the price target needs in 
 
 ## Tech stack
 
-Python (FastAPI, pandas, LightGBM, scikit-learn, SHAP, MLflow), Postgres with TimescaleDB, pypdf and the Gemini API for report parsing, FinBERT for sentiment, Next.js with TradingView Lightweight Charts for the UI, Docker Compose to run it.
+Python (FastAPI, pandas, LightGBM, scikit-learn, SHAP, MLflow), Postgres with TimescaleDB, pypdf and the Gemini API for report parsing, FinBERT for sentiment, a plain HTML and JavaScript page with TradingView Lightweight Charts for the UI, Docker Compose to run it.
 
 ## Timeline: 2 weeks full time
 
 | Days | Phase | Deliverables | Done when |
 | --- | --- | --- | --- |
 | 1 to 2 | Data foundation | FRED, EDGAR and price ingestion with caching and rate limits; point-in-time store; daily refresh job | 10 years of clean daily data for the S&P 500 |
-| 3 to 4 | Snapshot view | FastAPI endpoints; Next.js page with header, price target, ratings and price chart (MTD to 10Y) | The snapshot works for any US-listed ticker |
+| 3 to 4 | Snapshot view | FastAPI endpoints; a page with header, price target, ratings and price chart (MTD to 10Y) | The snapshot works for any US-listed ticker |
 | 5 to 6 | Report parser | PDF upload, extraction with source quotes, review screen | Rating and target extracted correctly on a test set of reports |
 | 7 to 9 | Model v1 | Features, labels, purged walk-forward backtest, ridge baseline vs LightGBM, SHAP | Beats the baseline out of sample and on an untouched hold-out year |
 | 10 | Verdict and live loop | Verdict panel, comparison with the report, daily re-scoring | A report gets a verdict that updates with new data |

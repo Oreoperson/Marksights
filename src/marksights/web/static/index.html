@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Marksights</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="#">Marksights</a>
+  <form id="search" role="search">
+    <input id="ticker" list="companies" placeholder="Ticker, e.g. AAPL" aria-label="Find a company by ticker" autocomplete="off" spellcheck="false">
+    <datalist id="companies"></datalist>
+    <button>Open</button>
+  </form>
+</header>
+
+<main id="library" hidden>
+  <h1>Your reports</h1>
+  <p id="library-note" class="soft"></p>
+  <div class="scroll"><table id="library-table" hidden>
+    <thead><tr><th>Company</th><th>Broker</th><th>Date</th><th>Report</th><th>Target</th><th>Model’s verdict</th></tr></thead>
+    <tbody></tbody>
+  </table></div>
+</main>
+
+<main id="company" hidden>
+  <section class="head">
+    <div>
+      <h1 id="name"></h1>
+      <p id="sector" class="soft"></p>
+    </div>
+    <div class="quote">
+      <strong id="price"></strong>
+      <span id="change"></span>
+      <small id="price-date" class="soft"></small>
+    </div>
+    <dl id="facts"></dl>
+  </section>
+
+  <section class="panel chart">
+    <div class="row">
+      <h2>Share price <small id="range-change" class="soft"></small></h2>
+      <div id="ranges" class="ranges" role="group" aria-label="Period"></div>
+    </div>
+    <div id="chart"></div>
+    <p id="chart-note" class="soft"></p>
+  </section>
+
+  <section class="panel model">
+    <h2>The model’s view</h2>
+    <div id="model"></div>
+  </section>
+
+  <section class="wide">
+    <h2>Analyst reports against the model</h2>
+    <div id="reports"></div>
+  </section>
+
+  <section class="wide">
+    <h2>News</h2>
+    <ul id="news"></ul>
+  </section>
+</main>
+
+<p id="message" role="status" hidden></p>
+<footer class="soft">For personal research. The model can be wrong, and nothing here is advice. Charts by <a href="https://www.tradingview.com/" rel="noopener" target="_blank">TradingView</a> Lightweight Charts™.</footer>
+<script src="lightweight-charts.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

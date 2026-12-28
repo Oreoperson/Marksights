@@ -36,6 +36,8 @@ an independent model's verdict. See README.md for the plan and architecture.
 - `src/marksights/reports/`: `extract.py` (Gemini reads a PDF, every quote is checked against it),
   `read.py` (command, saves to the `analyst` schema). `model/` and `ingest/` must never import it
 - `src/marksights/compare.py`: report against model, the only place where the two meet
+- `src/marksights/web/`: the terminal page. `app.py` answers the page's questions (FastAPI) and shows
+  what `compare.py` found; `static/` is the page itself (plain HTML, CSS and JavaScript, no build step)
 - `docs/experiments.md`: every model version tried. Add a row for each new one, and never
   tune against the hold-out year (2025)
 - `tests/`: pytest; tests must not hit the network (use fixtures)
@@ -53,6 +55,7 @@ python -m marksights.model.train               # build features, test year by ye
 python -m marksights.model.predict AAPL        # verdict and the reasons for it
 python -m marksights.reports.read             # read new PDFs in data/reports (free Gemini key)
 python -m marksights.compare                  # every stored report against the model
+python -m marksights.web                      # the terminal page, http://localhost:8000
 pytest -v
 ruff check .
 ```

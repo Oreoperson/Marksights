@@ -6,6 +6,8 @@ They create and drop their own database, so your data is never touched:
 
 import datetime as dt
 import os
+import threading
+import time
 import uuid
 
 import numpy as np
@@ -13,6 +15,7 @@ import pandas as pd
 import psycopg
 import pytest
 from psycopg import conninfo
+from starlette.testclient import TestClient
 from test_reports import PDF, FakeGemini, answer, source
 
 from marksights import compare
@@ -20,6 +23,7 @@ from marksights.db.apply import apply_schema
 from marksights.ingest import edgar, load_prices, news, prices, refresh, universe
 from marksights.model import dataset, predict
 from marksights.reports import read
+from marksights.web import app as web
 
 URL = os.environ.get("TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL is not set")
@@ -303,3 +307,37 @@ def test_comparison_undoes_a_split_after_the_report(conn, capsys):
     compare.show(report, view, conn, D(2027, 11, 1))
     text = capsys.readouterr().out
     assert "OUT OF DATE" in text and "CONTRADICTS" not in text
+
+
+def test_terminal_shows_reports_before_and_after_the_model_answers(conn, database, monkeypatch):
+    prices.save_prices(prices.parse_history(bars([80.0, 82.0]), "ACME"), conn)
+    store_report(conn, D(2026, 10, 5), published_at=dt.date.today())
+    conn.commit()
+    settings = type("Settings", (), {"database_url": database})
+    monkeypatch.setattr(web, "get_settings", lambda: settings)
+    panel = pd.DataFrame({"ticker": ["ACME"], "size": 24.0, "earnings_yield": 0.05,
+                          "sales_growth": 0.1, "operating_margin": 0.2})  # fmt: skip
+    chances = np.array([[0.1, 0.3, 0.6]])
+    view = predict.View(pd.Timestamp("2024-01-03"), "", panel, panel, chances, panel)
+    view.drivers = lambda row: []
+    may_answer = threading.Event()
+    monkeypatch.setattr(predict, "look", lambda: may_answer.wait(10) and view)
+    monkeypatch.setattr(web, "model_view", web.ModelView())
+
+    with TestClient(web.app, base_url="http://localhost") as client:
+        assert "ACME" in [c["ticker"] for c in client.get("/api/companies").json()]
+        assert client.get("/api/company/nope").status_code == 404
+        company = client.get("/api/company/acme").json()
+        assert company["closes"] == [["2024-01-02", 80.0], ["2024-01-03", 82.0]]
+
+        first = client.get("/api/company/ACME/verdict").json()
+        assert (first["status"], first["reports"][0]["verdict"]) == ("thinking", "Not compared")
+        may_answer.set()
+        for _ in range(100):
+            answer = client.get("/api/company/ACME/verdict").json()
+            if answer["status"] != "thinking":
+                break
+            time.sleep(0.05)
+        assert answer["model"]["verdict"] == "Buy"
+        assert answer["reports"][0]["verdict"] == "Supports"
+        assert client.get("/api/reports").json()["reports"][0]["ticker"] == "ACME"
