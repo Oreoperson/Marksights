@@ -239,6 +239,58 @@ def account_features(rows: pd.DataFrame) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------------------
+# Insider trades: what the company's own directors and officers do with their money
+# ---------------------------------------------------------------------------
+
+INSIDER_FEATURES = {
+    "insider_buyers": "Directors and officers buying its shares",
+    "insider_balance": "Insiders buying rather than selling",
+    "insider_selling": "More insiders selling than usual for this company",
+}
+HALF_YEAR = pd.Timedelta(days=182)
+HABIT_YEARS = 3
+
+
+def insider_features(known: pd.DataFrame, when: pd.Timestamp) -> pd.DataFrame:
+    """One row per company (cik) for the 6 months up to `when`.
+
+    known: cik, owner_cik, code (P bought, S sold, blank for a form without either),
+    trade_date and available_at, for forms public by `when`. It counts people, not
+    dollars, because prices and amounts in these forms contain typing mistakes.
+
+    Someone who trades in the same month every year is following a habit, and research
+    finds that such trades say nothing about the shares (Cohen, Malloy and Pomorski,
+    "Decoding Inside Information", 2012). So those people are left out for the year.
+    """
+    # A company always files something in a year. If not, its data is missing.
+    active = known.loc[known["available_at"] > when - pd.Timedelta(days=365), "cik"].unique()
+    out = pd.DataFrame(index=pd.Index(np.sort(active), name="cik"))
+
+    trades = known[known["code"].notna() & (known["trade_date"] <= when)]
+    person = ["cik", "owner_cik"]
+    years, months = trades["trade_date"].dt.year, trades["trade_date"].dt.month
+    past = trades[years.between(when.year - HABIT_YEARS, when.year - 1)]
+    past = past[person].assign(year=years, month=months).drop_duplicates()
+    habit = past.groupby([*person, "month"]).size()
+    habit = habit[habit == HABIT_YEARS].reset_index()[person].drop_duplicates()
+    trades = trades.merge(habit, on=person, how="left", indicator="habit")
+    trades = trades[trades["habit"] == "left_only"]
+
+    ago = (when - trades["trade_date"]) // HALF_YEAR  # 0 is the last 6 months
+    people = trades.assign(ago=ago).drop_duplicates([*person, "code", "ago"])
+
+    def count(code: str, first: int, last: int) -> pd.Series:
+        chosen = people[(people["code"] == code) & people["ago"].between(first, last)]
+        return chosen.groupby("cik").size().reindex(out.index, fill_value=0)
+
+    buyers, sellers = count("P", 0, 0), count("S", 0, 0)
+    out["insider_buyers"] = buyers.astype(float)
+    out["insider_balance"] = (buyers - sellers) / (buyers + sellers).clip(lower=1)
+    out["insider_selling"] = sellers - count("S", 1, 4) / 4  # against the 2 years before
+    return out
+
+
+# ---------------------------------------------------------------------------
 # Economy
 # ---------------------------------------------------------------------------
 
@@ -285,7 +337,7 @@ def macro_features(known: pd.DataFrame, when: pd.Timestamp) -> dict[str, float]:
     }
 
 
-STOCK_FEATURES = PRICE_FEATURES | ACCOUNT_FEATURES
+STOCK_FEATURES = PRICE_FEATURES | ACCOUNT_FEATURES | INSIDER_FEATURES
 FEATURES = STOCK_FEATURES | MACRO_FEATURES
 
 # The same company features, but ranked among companies in the same sector.

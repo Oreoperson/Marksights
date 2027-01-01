@@ -68,3 +68,28 @@ nothing. Where there was a pattern it scored about the same as 2c: 0.109 against
 which is well within luck. So only real data can say whether it is better.
 These markets also showed that its first probabilities were far too sure in years with
 little training data. That was fixed before any real run.
+
+## Version 4: insider trades
+
+Written on 2026-12-28, before it saw any real score.
+
+**New inputs:** what a company's own directors and officers did with its shares in the last
+6 months, from SEC forms 4 and 5. Only trades on the open market count.
+- How many of them bought.
+- Whether more of them bought or sold.
+- Whether more of them sold than is usual for that company, compared with the 2 years before.
+
+**Why these three:** [Cohen, Malloy and Pomorski](https://www.nber.org/papers/w16454.pdf) found
+that insider trades predicted returns, in large companies too, but not the trades of people who
+trade in the same month every year. So those people are left out. The inputs count people and
+not dollars, because these forms contain typing mistakes in prices and amounts. That study used
+older data, so the effect may be weaker today.
+
+**The test:** 2c and version 3 are each run again with the three inputs added ("lightgbm+ins" and
+"ranker+ins"). Nothing else changes.
+
+**The rule for switching:** first decide between 2c and version 3 with the rule above. Then
+compare only the winner with its own version that has insider trades. Insider trades stay if
+rank IC and the gap between Buys and Sells are both higher over 2019 to 2024, and log loss
+beats past averages. The other pair is printed for information and decides nothing: with four
+models to choose from, the best one is partly the luckiest one.

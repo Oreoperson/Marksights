@@ -29,7 +29,7 @@ an independent model's verdict. See README.md for the plan and architecture.
 ## Layout
 
 - `src/marksights/db/schema.sql`: database schema (`market` and `analyst` schemas)
-- `src/marksights/ingest/`: one module per source (fred, universe, prices, edgar, news);
+- `src/marksights/ingest/`: one module per source (fred, universe, prices, edgar, insiders, news);
   `refresh.py` runs them all, `http.py` holds rate limits, retries and the cache
 - `src/marksights/model/`: `features.py` (pure functions), `dataset.py` (point-in-time table
   and labels, reads as `model_reader`), `models.py`, `train.py` (year-by-year test), `predict.py`

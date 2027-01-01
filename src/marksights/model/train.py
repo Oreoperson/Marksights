@@ -26,24 +26,39 @@ from scipy.stats import spearmanr
 from sklearn.metrics import log_loss
 
 from marksights.model import dataset
-from marksights.model.features import FEATURES, MACRO_FEATURES, SECTOR_FEATURES, STOCK_FEATURES
+from marksights.model.features import (
+    FEATURES,
+    IN_SECTOR,
+    INSIDER_FEATURES,
+    MACRO_FEATURES,
+    SECTOR_FEATURES,
+    STOCK_FEATURES,
+)
 from marksights.model.models import EMBARGO, BaseRates, Ranker, Simple, Trees, call, places
 
 TEST_YEARS = range(2019, 2025)
 HOLDOUT_YEAR = 2025
 OUTPUT = Path("models")
 
-INPUTS = list(FEATURES)
-SECTOR_INPUTS = [*SECTOR_FEATURES, *MACRO_FEATURES, "vol_12m"]
+# Each model is tested with and without insider trades, to see what they add.
+ALL_INPUTS = list(FEATURES)
+ALL_SECTOR_INPUTS = [*SECTOR_FEATURES, *MACRO_FEATURES, "vol_12m"]
+INPUTS = [name for name in ALL_INPUTS if name not in INSIDER_FEATURES]
+SECTOR_INPUTS = [
+    name for name in ALL_SECTOR_INPUTS if name.removesuffix(IN_SECTOR) not in INSIDER_FEATURES
+]
 PROBABILITIES = ["p_sell", "p_hold", "p_buy"]
 
 
 MODELS = {  # name: (how to make it, which features it sees)
     "base rates": (BaseRates, INPUTS),
-    "simple": (Simple, list(STOCK_FEATURES)),
+    "simple": (Simple, [name for name in STOCK_FEATURES if name not in INSIDER_FEATURES]),
     "lightgbm": (Trees, INPUTS),
     "ranker": (Ranker, SECTOR_INPUTS),
+    "lightgbm+ins": (Trees, ALL_INPUTS),
+    "ranker+ins": (Ranker, ALL_SECTOR_INPUTS),
 }
+WITH_INSIDERS = ["lightgbm+ins", "ranker+ins"]
 IN_USE = "lightgbm"  # the one that is saved. docs/experiments.md says when to change it
 KNOWN_LATER = ["date", "label_known", "relative_return"]
 
@@ -100,6 +115,8 @@ def backtest(panel: pd.DataFrame, X: pd.DataFrame, years) -> pd.DataFrame:
     """One row per model and year, plus an "all" row over every year together."""
     rows = []
     for name, (make_model, inputs) in MODELS.items():
+        if name in WITH_INSIDERS and panel[list(INSIDER_FEATURES)].isna().all(axis=None):
+            continue  # nothing to test yet
         parts = {year: predict_year(panel, X[inputs], year, make_model) for year in years}
         for year, part in parts.items():
             rows.append({"model": name, "year": str(year), **score(part)})
@@ -177,7 +194,13 @@ def main() -> int:
     results = backtest(panel, X, TEST_YEARS)
     print_results(results)
     summary = verdict_on(results)
-    for name in ("lightgbm", "ranker"):
+    tested = set(results["model"])
+    if not tested.issuperset(WITH_INSIDERS):
+        print("\nNo insider trades are stored yet, so the models that use them were skipped.")
+        print("To load them: python -m marksights.ingest.refresh --only insiders")
+    for name in MODELS:
+        if name not in tested or name in ("base rates", "simple"):
+            continue
         used = "in use" if name == IN_USE else "being tested"
         print(f"\n{name} ({used}): {verdict_on(results, name)}")
     if args.holdout:
