@@ -46,3 +46,25 @@ never happened, so nearly every company got "No clear view". The model itself is
 The cut-offs were chosen before seeing any result, and they are not to be tuned. Training now
 prints what the Buys and Sells returned in each test year. A call for every company doesn't
 mean a better model: if the gap between Buys and Sells could be luck, the page says so.
+
+## Version 3: learn the order, and compare within sectors
+
+Written on 2026-12-28, before it saw any real score.
+
+**What changes**
+- Company features are ranked within the sector, because the question is who beats the
+  sector. Version 2c ranks them in the whole index.
+- It learns each company's place that month, so beating the sector by 60 points counts for
+  more than beating it by 11. Version 2c only sees three groups.
+- The score is the average of five boosted trees and a straight-line model.
+- The settings of the trees are the same as before. Nothing was tuned.
+
+**The rule for switching:** version 3 replaces 2c only if, over 2019 to 2024, its rank IC and
+its gap between Buys and Sells are both higher, and its log loss beats past averages. If not,
+2c stays and version 3 goes in the table as a failure.
+
+**In made-up markets** (4 with a weak pattern, 4 without) it found nothing where there was
+nothing. Where there was a pattern it scored about the same as 2c: 0.109 against 0.096,
+which is well within luck. So only real data can say whether it is better.
+These markets also showed that its first probabilities were far too sure in years with
+little training data. That was fixed before any real run.

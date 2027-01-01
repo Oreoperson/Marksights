@@ -317,7 +317,10 @@ def model_input(panel: pd.DataFrame) -> pd.DataFrame:
 
     Ranks (from -0.5 lowest to 0.5 highest) compare each company with its peers
     on the same day. They ignore outliers, and use nothing from other dates.
+    Each feature comes twice: ranked in the whole index, and ranked in its sector.
     """
     names = list(f.STOCK_FEATURES)
     ranks = panel.groupby("date")[names].rank(pct=True) - 0.5
-    return pd.concat([ranks, panel[list(f.MACRO_FEATURES)]], axis=1)[list(f.FEATURES)]
+    in_sector = panel.groupby(["date", "etf"])[names].rank(pct=True) - 0.5
+    in_sector.columns = list(f.SECTOR_FEATURES)
+    return pd.concat([ranks, panel[list(f.MACRO_FEATURES)], in_sector], axis=1)

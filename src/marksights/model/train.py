@@ -26,14 +26,15 @@ from scipy.stats import spearmanr
 from sklearn.metrics import log_loss
 
 from marksights.model import dataset
-from marksights.model.features import FEATURES, STOCK_FEATURES
-from marksights.model.models import EMBARGO, BaseRates, Simple, Trees, call, places
+from marksights.model.features import FEATURES, MACRO_FEATURES, SECTOR_FEATURES, STOCK_FEATURES
+from marksights.model.models import EMBARGO, BaseRates, Ranker, Simple, Trees, call, places
 
 TEST_YEARS = range(2019, 2025)
 HOLDOUT_YEAR = 2025
 OUTPUT = Path("models")
 
 INPUTS = list(FEATURES)
+SECTOR_INPUTS = [*SECTOR_FEATURES, *MACRO_FEATURES, "vol_12m"]
 PROBABILITIES = ["p_sell", "p_hold", "p_buy"]
 
 
@@ -41,8 +42,10 @@ MODELS = {  # name: (how to make it, which features it sees)
     "base rates": (BaseRates, INPUTS),
     "simple": (Simple, list(STOCK_FEATURES)),
     "lightgbm": (Trees, INPUTS),
-    "no economy": (Trees, list(STOCK_FEATURES)),
+    "ranker": (Ranker, SECTOR_INPUTS),
 }
+IN_USE = "lightgbm"  # the one that is saved. docs/experiments.md says when to change it
+KNOWN_LATER = ["date", "label_known", "relative_return"]
 
 
 def training_rows(panel: pd.DataFrame, test_start: pd.Timestamp) -> pd.Series:
@@ -56,11 +59,12 @@ def predict_year(panel: pd.DataFrame, X: pd.DataFrame, year: int, make_model) ->
     if not test.any() or panel.loc[train, "label"].nunique() < 3:
         raise ValueError(f"Not enough data to test {year}")
     model = make_model().fit(
-        X[train], panel.loc[train, "label"], panel.loc[train, ["date", "label_known"]]
+        X[train], panel.loc[train, "label"], panel.loc[train, KNOWN_LATER]
     )
     columns = ["date", "ticker", "relative_return", "label"]
     out = panel.loc[test, columns].copy()
     out[PROBABILITIES] = model.predict_proba(X[test])
+    out["score"] = model.score(X[test])
     return out
 
 
@@ -75,7 +79,7 @@ def score(predictions: pd.DataFrame) -> dict[str, float]:
     """
     monthly = []
     for _, month in predictions.groupby("date"):
-        place = places(month[PROBABILITIES])
+        place = places(month["score"])
         if len(np.unique(place)) < 5:
             continue
         returns = month["relative_return"].to_numpy()
@@ -103,10 +107,10 @@ def backtest(panel: pd.DataFrame, X: pd.DataFrame, years) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def verdict_on(results: pd.DataFrame) -> str:
-    """How far LightGBM's calls can be trusted, in words that fit on the page."""
+def verdict_on(results: pd.DataFrame, name: str = IN_USE) -> str:
+    """How far a model's calls can be trusted, in words that fit on the page."""
     total = results[results["year"] == "all"].set_index("model")["log_loss"]
-    yearly = results[(results["model"] == "lightgbm") & (results["year"] != "all")]
+    yearly = results[(results["model"] == name) & (results["year"] != "all")]
     gaps = 100 * yearly["gap"]
     gap = gaps.mean()
     # How far the average could be off by luck, judging by how much the years differ.
@@ -121,7 +125,7 @@ def verdict_on(results: pd.DataFrame) -> str:
         text += " That is more than luck explains."
     else:
         text += " That could be luck, so treat its calls as a weak hint."
-    if total["lightgbm"] >= total["base rates"]:
+    if total[name] >= total["base rates"]:
         text += " Its probabilities are no better than past averages."
     return text
 
@@ -173,7 +177,9 @@ def main() -> int:
     results = backtest(panel, X, TEST_YEARS)
     print_results(results)
     summary = verdict_on(results)
-    print(f"\n{summary}")
+    for name in ("lightgbm", "ranker"):
+        used = "in use" if name == IN_USE else "being tested"
+        print(f"\n{name} ({used}): {verdict_on(results, name)}")
     if args.holdout:
         print(f"\nHold-out year {HOLDOUT_YEAR}:")
         print_results(backtest(panel, X, [HOLDOUT_YEAR]))
@@ -182,16 +188,16 @@ def main() -> int:
 
     # The saved model learns from every known outcome, including the hold-out year.
     labelled = panel["label"].notna()
-    model = Trees().fit(
-        X.loc[labelled, INPUTS],
+    make_model, inputs = MODELS[IN_USE]
+    model = make_model().fit(
+        X.loc[labelled, inputs],
         panel.loc[labelled, "label"],
-        panel.loc[labelled, ["date", "label_known"]],
+        panel.loc[labelled, KNOWN_LATER],
     )
-    print(f"\nIts probabilities are {model.trust:.0%} model and {1 - model.trust:.0%} past averages.")
-    joblib.dump({"model": model, "features": INPUTS}, OUTPUT / "model.joblib")
+    joblib.dump({"model": model, "name": IN_USE, "features": inputs}, OUTPUT / "model.joblib")
     record = {"summary": summary, "results": results.to_dict("records")}
     (OUTPUT / "backtest.json").write_text(json.dumps(record, indent=2))
-    print(f"Saved the model to {OUTPUT / 'model.joblib'}")
+    print(f"\nSaved the {IN_USE} model to {OUTPUT / 'model.joblib'}")
     return 0
 
 
